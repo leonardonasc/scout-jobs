@@ -1,0 +1,48 @@
+# Arquitetura
+
+## Stack
+Tauri 2; Rust estável; React + Vite + TypeScript estrito; Tailwind CSS; shadcn/ui + Base UI (validar compatibilidade); TanStack Router e Query; SQLite/SQLx; Tokio; reqwest; scraper; feed-rs; serde; tracing; thiserror. Bun para scripts/pacotes frontend e Cargo para Rust; Biome, rustfmt, Clippy. Sem monorepo/Turborepo necessário. Versões exatas serão selecionadas e fixadas após verificar documentação e build.
+
+## Camadas e fronteiras
+React renderer (UI e cache de leitura) -> Tauri IPC (DTOs e autorização local) -> casos de uso -> domínio Rust -> portas e adapters de infraestrutura. O domínio não conhece WebView, SQLx, filesystem ou HTTP. Infra implementa dependências de I/O; composição em bootstrap. Evitar camadas sem função.
+
+```mermaid
+flowchart TD
+ UI[React WebView] --> IPC[Tauri commands/events]
+ IPC --> UC[Casos de uso Rust]
+ UC --> D[Domínio e regras]
+ UC --> PORT[Portas de persistência / rede / IA]
+ PORT --> DB[(SQLite)]
+ PORT --> HTTP[Fontes autorizadas]
+ PORT --> AI[Ollama ou provedor autorizado]
+ S[Scheduler Tokio] --> UC
+ S --> DB
+ S --> EV[Eventos IPC / notificações]
+ EV --> UI
+```
+
+## Estrutura de repositório
+```text
+src/
+  app/ routes/ components/ hooks/ lib/ types/
+  features/{dashboard,jobs,sources,profile,matching,resumes,applications,calendar,settings,activity}/
+src-tauri/
+  src/{main.rs,lib.rs,app_state.rs}
+  src/bootstrap/ src/commands/ src/shared/
+  src/modules/{jobs,sources,collectors,profile,matching,resumes,applications,calendar,settings}/
+  src/infrastructure/{database,scheduler,resources,desktop,storage,backup,recovery,ai,security,notifications,updater}/
+  migrations/ capabilities/ tests/ Cargo.toml tauri.conf.json
+docs/ AGENTS.md README.md package.json biome.json
+```
+
+## IPC
+Comandos estreitos: `list_jobs`, `get_job`, `set_job_read`, `save_job`, `start_scan`, `pause_scans`, `list_sources`, `test_source`, `save_source`, `get_profile`, `update_profile`, `calculate_match`, `enqueue_resume`, `save_resume_version`, `export_resume`, `move_application`, `list_activity`, `cancel_task`, `retry_task`, `get_storage_usage`, `run_cleanup`, `create_backup`, `restore_backup`. Nomes propostos. DTOs serializados via serde; erros {code,message,retryable,details seguros}. Paginação e filtros explícitos. Progresso por eventos `scan:updated`, `task:updated`, `jobs:changed`, `storage:changed`; invalidar somente queries relevantes; reconsultar estado persistido após reconectar. Eventos não são fonte de verdade.
+
+## Startup e encerramento
+Instância única -> resolver diretório via API Tauri -> verificar cota/disco -> abrir/criar SQLite -> backup pré-migration se necessário -> migrations embutidas -> restaurar tarefas seguras -> abrir UI -> coleta inicial respeitando pausas e limites -> iniciar scheduler. Em falha crítica abrir modo recuperação, sem iniciar coletores. Ao fechar janela ocultar/minimizar; ao sair sinalizar cancelamento, impedir tarefas novas, aguardar transações/encerrar com timeout. Persistir tarefas interrompidas.
+
+## Windows e distribuição
+Instalador NSIS `.exe` e executável direto quando requisitos estiverem presentes. Incluir/configurar WebView2 runtime via estratégia de bundle validada. Usuário não instala Node, Bun, Rust ou servidor SQLite. Usar plugins Tauri oficiais quando adequados: tray, single-instance, autostart, notification, dialog, updater. Restringir capabilities. Sem shell arbitrário. Modelos IA e browser opcional não devem impedir o fluxo base; detectar dependências, explicar tamanho e configuração. A assinatura de updates Tauri difere da assinatura Authenticode; SmartScreen pode alertar em builds sem certificado.
+
+## Critérios de arquitetura
+Compilar em Windows alvo (arquitetura inicial x64 proposta), executar sem rede para CRUD e pesquisa, sem processos remotos obrigatórios, shutdown recuperável, build reproduzível com lockfiles. Provas de conceito para FTS5, backup consistente, PDF/DOCX e browser opcional antes de fechar bibliotecas. Não há benchmark medido ainda.

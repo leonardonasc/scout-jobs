@@ -1,0 +1,58 @@
+# Banco de dados — SQLite / SQLx
+
+## Convenções
+Um banco local em `app_local_data_dir()/database/career.db`. WAL, foreign_keys ON em cada conexão, busy timeout inicial 5s, pool pequeno (proposta 4), escrituras curtas e serialização onde necessário. Confirmar suporte a FTS5 na build distribuída. INTEGER PK, UUIDv7 público quando necessário para portabilidade; UTC epoch ms; valores monetários inteiros em unidades mínimas + moeda + período; boolean CHECK 0/1; enum CHECK; JSON validado em Rust. Campos nulos representam desconhecido. SQL parametrizado; transações; índices; migrations SQL embutidas. Não apagar WAL/SHM manualmente.
+
+## Esquema lógico
+Lista de campos essenciais, não DDL executável. `id` implícito salvo chaves compostas; timestamps created_at/updated_at onde mutável; FKs indicadas por `->`; aplicar NOT NULL, UNIQUE, CHECK e política de remoção explicitamente na migration. Implementar por fase, não todas as tabelas de uma vez.
+
+### Perfil
+- profiles: id, name, headline, email, phone, location, links_json, free_context, visibility_json, revision; singleton.
+- experiences: profile_id->profiles, company, role, employment_type, start_date, end_date nullable, description, visibility; validate end>=start.
+- skills: name, normalized_key UNIQUE, category; skill_aliases: skill_id, alias_key UNIQUE; skill_relationships: from_skill_id, to_skill_id, kind, weight, unique pair+kind.
+- profile_skills: profile_id, skill_id, level, context, notes, visibility, unique(profile_id,skill_id); skill_evidence: profile_skill_id, experience_id or project_id (or textual evidence), description, visibility; enforce referenced entities.
+- experience_skills: experience_id, skill_id; project_skills: project_id, skill_id (composite PK).
+- projects: profile_id, name, kind, description, features_json, repo_url, demo_url, imported_metadata_json, visibility.
+- educations: profile_id, institution, course, status, start_date,end_date, visibility; certifications: profile_id,title,issuer,issued_at,credential_url,visibility; languages: profile_id,language,level,visibility.
+- career_directions: profile_id, name, priority, roles_json, focus_skills_json; job_preferences: profile_id UNIQUE, roles_json, seniorities_json, geography_json, workplaces_json, salary_json, exclusions_json.
+- profile_snapshots: profile_id, revision, content_json, content_hash, created_at; immutable, deduplicate identical snapshots.
+
+### Vagas
+- companies: name, normalized_name, canonical_domain nullable; do not merge by name alone if ambiguous.
+- jobs: public_id UNIQUE, company_id nullable, title, description_plain, seniority, workplace, employment_type, salary_min/max/currency/period, canonical_url, content_hash, status, published_at, first_seen_at, last_seen_at, closed_at, updated_at. CHECK salary_min<=salary_max if both known. status active/unverified/suspected_closed/closed; reopening event returns active.
+- job_locations: job_id, country, region, city, restriction_text, confidence; job_requirements: job_id, category, text, required_kind (required/preferred/unknown), normalized_value_json, source_excerpt; job_skills: job_id,skill_id, requirement_id nullable; indexes on job_id.
+- job_source_entries: job_id,source_id, external_id, original_url, canonical_url, content_hash, first_seen_at,last_seen_at, missing_complete_count, availability, last_complete_run_id, scope_revision. UNIQUE(source_id,external_id) where nonnull; URL fallback per source. Never merge solely on job title.
+- job_duplicates: ordered job pair, evidence_json, confidence, state pending/confirmed/rejected; unique pair; transactional merge preserves relations and audit.
+- job_events: job_id, type, data_json, occurred_at; job_user_state: job_id unique, read_at, favorite, manual_archived_at.
+- jobs_fts: FTS5 title, company, description, skills using rowid job id; maintain via transactional projection/triggers; test insert/update/delete/rebuild. Escape user query or provide explicit advanced syntax; do not pass arbitrary MATCH grammar unintentionally.
+
+### Fontes e coleta
+- job_sources: public_id, name, url, adapter, enabled, interval_seconds, next_run_at, last_success_at, consecutive_failures, pause_reason, exhaustive flag, scope_revision, status.
+- source_configs: source_id UNIQUE, schema_version, config_json (no secrets), policy_reviewed_at; source_suggestions: url, origin, reason, status, detected_at, UNIQUE canonical URL.
+- scan_runs: trigger, state, start/end, aggregate_counts_json; scan_source_runs: scan_run_id, source_id, state, started/finished, complete, scope_revision, pages_scanned, counts_json; scan_errors: source_run_id, code, sanitized_message, timestamp.
+
+### Matching
+- matching_configs: profile_id, version, weights_json, thresholds_json, eligibility_json, scoring_json; immutable version or snapshot.
+- job_matches: job_id, profile_id, direction_id nullable, profile_revision, job_hash, config_version, algorithm_version, score nullable, coverage, eligibility, computed_at; unique logical match key (handle NULL explicitly); cache current match and invalidate stale.
+- match_breakdowns: match_id, criterion, weight, score nullable, reason; match_requirements: match_id, requirement_id, state, evidence_refs_json, reason; ai_analyses: job_id, context_hash, provider/model/prompt_version, output_json, created_at, status.
+
+### Documentos
+- resume_templates: key, version, category, layout metadata; resumes: profile_id, job_id nullable, title, status; resume_versions: resume_id, version_no, profile_snapshot_id, job_snapshot_json, template_key/version, language, document_json, status draft/saved/final, created_at, saved_at, unique(resume_id,version_no). Saved/final versions immutable; editing forks new version.
+- resume_exports: version_id, format, managed_file_id nullable, hash, created_at; external path optional and never eligible for deletion.
+- cover_letters: job_id, profile_snapshot_id, language, content, status, version; application_answers: job_id, profile_snapshot_id, question, answer, status; ai_generation_runs: task_id, provider/model, prompt_version, context_hash, status, timestamps, error_code, usage_metadata (no secrets/raw prompts).
+
+### Candidaturas
+- application_stages: name, sort_order, terminal_kind, active; default seed. Reorder transactionally; do not remove stage in use without remap.
+- applications: public_id, job_id nullable, stage_id, title_snapshot, company_snapshot, applied_at nullable, resume_version_id nullable, cover_letter_id nullable, archived_at, closure_reason; external manual application supported even without collected job.
+- application_events: application_id, event_type, old/new_state, occurred_at, data_json; application_notes: application_id, text; recruiter_contacts: application_id, name, contact details; calendar_events: application_id, title, start/end, timezone, description, uid; reminders: event_id/application_id, due_at, state, delivered_at, dedup_key.
+
+### Sistema e armazenamento
+- settings: key PK, typed_json, schema_version; ai_providers: provider_key, endpoint, model, enabled, credential_reference only, limits_json, authorization state.
+- task_queue: id, type, state, priority, payload_json, attempts,max_attempts, scheduled_at, started_at, finished_at, heartbeat_at, lease_token, dedup_key, last_error. Partial unique on active dedup keys; index(state, scheduled_at, priority). scheduled_tasks: key, interval, next_due, paused_until, enabled, last_run.
+- notifications: type, related_id, content, created_at, read_at, delivery_state; managed_files: relative_path UNIQUE, kind, bytes, hash, retention_at, protected, state; backup_records: managed_file_id, version, checksum, integrity_status, created_at; maintenance_runs: kind,status,counts_json, started/finished,error.
+
+## Integridade e lifecycle
+FK ON DELETE RESTRICT para dados históricos/protegidos; CASCADE apenas para dependentes descartáveis inequívocos. Soft/archive para vagas e candidaturas. Exclusão explícita de dados pessoais com aviso de referências e snapshots. Índices de filtros em jobs(status,first_seen_at), jobs(seniority,workplace), source_entries(job_id), jobs(company_id), matches(job_id), applications(stage_id,archived_at), reminders(state,due_at). Paginação por cursor (first_seen_at,id) ou offset inicialmente com limite. Estatísticas por query, sem duplicar descrições.
+
+## Migrations e manutenção
+Backup consistente antes de migrations pendentes em banco existente, validar espaço, parar tarefas; falha abre recuperação, não recria banco vazio. Novas migrations nunca reescrevem histórico aplicado. `quick_check` semanal, `foreign_key_check` em restauração/testes, checkpoint WAL e otimização oportunista. VACUUM somente com janela ociosa e espaço temporário suficiente; não em cada limpeza. Backup SQLite online ou VACUUM INTO validado, nunca cópia ingênua de arquivo ativo. Testar FTS, recuperação, importação e concorrência em banco temporário.
