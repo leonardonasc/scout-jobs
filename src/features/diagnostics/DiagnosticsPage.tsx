@@ -78,6 +78,7 @@ export function DiagnosticsPage() {
   const query = useQuery({
     queryKey: ["system", "health"],
     queryFn: getHealth,
+    networkMode: "always",
     retry: 0,
   });
 

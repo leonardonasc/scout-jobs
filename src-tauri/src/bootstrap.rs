@@ -84,7 +84,23 @@ async fn initialize_at_with_available_space(
         database,
         database_path,
         app_data_dir: app_data_dir.to_path_buf(),
+        writer: tokio::sync::Mutex::new(()),
+        collecting_sources: std::sync::Mutex::new(std::collections::HashSet::new()),
+        public_boards_domain: tokio::sync::Semaphore::new(1),
     })
+}
+
+pub async fn ensure_growth_room(
+    app_data_dir: &Path,
+    estimated_growth: u64,
+) -> Result<(), BootstrapError> {
+    let root = app_data_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let available = disk_space_available(&root)?;
+        check_migration_space(&root, estimated_growth, available)
+    })
+    .await??;
+    Ok(())
 }
 
 async fn has_pending_migrations(database: &sqlx::SqlitePool) -> Result<bool, BootstrapError> {
@@ -313,6 +329,46 @@ mod tests {
         assert!(check_space_budget(0, 1024, 0).is_err());
         assert!(check_space_budget(MANAGED_DATA_LIMIT, 1, u64::MAX).is_err());
         assert!(check_space_budget(0, 1024, MIGRATION_RESERVE + 1024).is_ok());
+
+        let snapshot = 1024;
+        let managed_at_limit = MANAGED_DATA_LIMIT - MIGRATION_RESERVE - snapshot;
+        assert!(
+            check_space_budget(managed_at_limit, snapshot, MIGRATION_RESERVE + snapshot).is_ok()
+        );
+        assert!(
+            check_space_budget(managed_at_limit + 1, snapshot, MIGRATION_RESERVE + snapshot)
+                .is_err()
+        );
+        assert!(check_space_budget(0, snapshot, MIGRATION_RESERVE + snapshot - 1).is_err());
+    }
+
+    #[test]
+    fn migration_space_preflight_checks_physical_boundary_and_preserves_existing_files() {
+        let root = tempfile::tempdir().expect("temporary data directory");
+        let database_dir = root.path().join("database");
+        std::fs::create_dir_all(&database_dir).expect("database directory");
+        let database_file = database_dir.join("scout.db");
+        let contents = b"existing local data";
+        std::fs::write(&database_file, contents).expect("existing database fixture");
+        let existing_size = contents.len() as u64;
+        let snapshot_estimate = 64;
+
+        assert!(check_migration_space(
+            root.path(),
+            snapshot_estimate,
+            MIGRATION_RESERVE + snapshot_estimate - 1
+        )
+        .is_err());
+        check_migration_space(
+            root.path(),
+            snapshot_estimate,
+            existing_size + MIGRATION_RESERVE + snapshot_estimate,
+        )
+        .expect("exact quota and physical boundary");
+        assert_eq!(
+            std::fs::read(database_file).expect("database unchanged"),
+            contents
+        );
     }
 
     #[tokio::test]
@@ -352,7 +408,7 @@ mod tests {
             .fetch_one(&pool)
             .await
             .expect("schema epoch");
-        assert_eq!(value, "1");
+        assert_eq!(value, "2");
     }
 
     #[tokio::test]
