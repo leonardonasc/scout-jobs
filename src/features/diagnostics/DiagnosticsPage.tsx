@@ -7,7 +7,12 @@ import {
   FolderOpen,
   RefreshCw,
 } from "lucide-react";
-import { getHealth, type HealthResponse } from "../../lib/tauri";
+import { Button } from "@/components/ui/button";
+import {
+  getHealth,
+  getIpcErrorMessage,
+  type HealthResponse,
+} from "@/lib/tauri";
 
 function DiagnosticRow({
   label,
@@ -16,9 +21,10 @@ function DiagnosticRow({
 }: {
   label: string;
   value: string;
-  status?: "ok" | "pending";
+  status?: "ok" | "pending" | "stale";
 }) {
-  const Icon = status === "ok" ? Check : CircleHelp;
+  const Icon =
+    status === "ok" ? Check : status === "stale" ? AlertCircle : CircleHelp;
   return (
     <div className="diagnostic-row">
       <div className={`diagnostic-icon ${status}`}>
@@ -29,7 +35,11 @@ function DiagnosticRow({
         <span>{value}</span>
       </div>
       <span className={`diagnostic-state ${status}`}>
-        {status === "ok" ? "Operacional" : "Em preparação"}
+        {status === "ok"
+          ? "Operacional"
+          : status === "stale"
+            ? "Desatualizado"
+            : "Em preparação"}
       </span>
     </div>
   );
@@ -74,13 +84,18 @@ export function DiagnosticsPage() {
             Estado do aplicativo e dos recursos locais neste dispositivo.
           </p>
         </div>
-        <button
+        <Button
           className="secondary-button"
+          disabled={query.isFetching}
           onClick={() => void query.refetch()}
           type="button"
         >
-          <RefreshCw size={15} /> Atualizar
-        </button>
+          <RefreshCw
+            className={query.isFetching ? "spin" : undefined}
+            size={15}
+          />
+          {query.isFetching ? "Atualizando…" : "Atualizar"}
+        </Button>
       </div>
       <section className="diagnostic-card">
         <div className="card-heading">
@@ -102,25 +117,33 @@ export function DiagnosticsPage() {
             <AlertCircle size={17} />
             <div>
               <strong>Não foi possível consultar o diagnóstico</strong>
-              <span>
-                {query.error instanceof Error
-                  ? query.error.message
-                  : "O processo Rust ainda não está conectado."}
-              </span>
+              <span>{getIpcErrorMessage(query.error)}</span>
             </div>
           </div>
         )}
         {query.data && (
           <>
+            {query.isRefetchError && (
+              <p className="stale-notice" role="status">
+                A última resposta válida está sendo exibida; a consulta mais
+                recente falhou.
+              </p>
+            )}
             <div className="diagnostic-list">
-              <DiagnosticRow label="Processo desktop" value="Tauri 2 ativo" />
+              <DiagnosticRow
+                label="Processo desktop"
+                value="Tauri 2 ativo"
+                status={query.isRefetchError ? "stale" : "ok"}
+              />
               <DiagnosticRow
                 label="Banco SQLite"
                 value="Conexão e migrations disponíveis"
+                status={query.isRefetchError ? "stale" : "ok"}
               />
               <DiagnosticRow
                 label="Armazenamento local"
                 value="Diretórios gerenciados preparados"
+                status={query.isRefetchError ? "stale" : "ok"}
               />
             </div>
             <HealthDetails health={query.data} />

@@ -17,6 +17,12 @@ pub enum BootstrapError {
     Migration(#[from] sqlx::migrate::MigrateError),
     #[error("diretório local do aplicativo indisponível")]
     AppData(#[from] tauri::Error),
+    #[error("espaço insuficiente para proteger o banco antes da migration: {0}")]
+    InsufficientSpace(String),
+    #[error("o snapshot pré-migration não passou na verificação de integridade")]
+    InvalidSnapshot,
+    #[error("não foi possível concluir a verificação de espaço em disco")]
+    BlockingTask(#[from] tokio::task::JoinError),
 }
 
 const DATA_DIRECTORIES: &[&str] = &[
@@ -35,12 +41,25 @@ const DATA_DIRECTORIES: &[&str] = &[
     "recovery",
 ];
 
+const MANAGED_DATA_LIMIT: u64 = 5_000_000_000;
+const MIGRATION_RESERVE: u64 = 64 * 1024 * 1024;
+
 pub async fn initialize(app: &AppHandle) -> Result<AppState, BootstrapError> {
     let app_data_dir = app.path().app_local_data_dir()?;
+    // Development runs never open the installed application's live data directory.
+    #[cfg(debug_assertions)]
+    let app_data_dir = app_data_dir.join("dev");
     initialize_at(&app_data_dir).await
 }
 
 async fn initialize_at(app_data_dir: &Path) -> Result<AppState, BootstrapError> {
+    initialize_at_with_available_space(app_data_dir, None).await
+}
+
+async fn initialize_at_with_available_space(
+    app_data_dir: &Path,
+    available_space_override: Option<u64>,
+) -> Result<AppState, BootstrapError> {
     prepare_data_directories(app_data_dir)?;
     let database_path = app_data_dir.join("database").join("career.db");
     let existing_database = database_path.exists() && std::fs::metadata(&database_path)?.len() > 0;
@@ -57,7 +76,7 @@ async fn initialize_at(app_data_dir: &Path) -> Result<AppState, BootstrapError> 
         .connect_with(options)
         .await?;
     if existing_database && has_pending_migrations(&database).await? {
-        backup_before_migration(&database, app_data_dir).await?;
+        backup_before_migration(&database, app_data_dir, available_space_override).await?;
     }
     MIGRATOR.run(&database).await?;
 
@@ -101,21 +120,163 @@ async fn has_pending_migrations(database: &sqlx::SqlitePool) -> Result<bool, Boo
 async fn backup_before_migration(
     database: &sqlx::SqlitePool,
     app_data_dir: &Path,
+    available_space_override: Option<u64>,
 ) -> Result<(), BootstrapError> {
+    let logical_size: i64 = sqlx::query_scalar(
+        "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()",
+    )
+    .fetch_one(database)
+    .await?;
+    let database_size = std::fs::metadata(app_data_dir.join("database").join("career.db"))?.len();
+    let snapshot_estimate = u64::try_from(logical_size).unwrap_or(0).max(database_size);
+    let preflight_root = app_data_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let physical_space_available = match available_space_override {
+            Some(available) => Ok(available),
+            None => disk_space_available(&preflight_root),
+        }?;
+        check_migration_space(&preflight_root, snapshot_estimate, physical_space_available)
+    })
+    .await??;
+
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
+    let staging_dir = app_data_dir.join("recovery").join("staging");
+    std::fs::create_dir_all(&staging_dir)?;
+    let staging_path = staging_dir.join(format!("pre-migration-{timestamp}.partial"));
     let backup_path = app_data_dir
         .join("recovery")
         .join(format!("pre-migration-{timestamp}.db"));
 
-    sqlx::query("VACUUM INTO ?")
-        .bind(backup_path.to_string_lossy().as_ref())
-        .execute(database)
-        .await?;
+    let snapshot_result = async {
+        sqlx::query("VACUUM INTO ?")
+            .bind(staging_path.to_string_lossy().as_ref())
+            .execute(database)
+            .await?;
 
+        validate_and_promote_snapshot(&staging_path, &backup_path).await?;
+        Ok::<(), BootstrapError>(())
+    }
+    .await;
+
+    if snapshot_result.is_err() {
+        let _ = std::fs::remove_file(&staging_path);
+    }
+    snapshot_result
+}
+
+async fn validate_and_promote_snapshot(
+    staging_path: &Path,
+    backup_path: &Path,
+) -> Result<(), BootstrapError> {
+    let snapshot_options = SqliteConnectOptions::new()
+        .filename(staging_path)
+        .read_only(true)
+        .foreign_keys(true);
+    let snapshot = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(snapshot_options)
+        .await?;
+    let integrity: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_all(&snapshot)
+        .await?;
+    snapshot.close().await;
+
+    if integrity.len() != 1 || integrity[0] != "ok" {
+        return Err(BootstrapError::InvalidSnapshot);
+    }
+    std::fs::rename(staging_path, backup_path)?;
     Ok(())
+}
+
+fn check_migration_space(
+    root: &Path,
+    snapshot_estimate: u64,
+    physical_space_available: u64,
+) -> Result<(), BootstrapError> {
+    let managed_bytes = directory_size_without_links(root)?;
+    check_space_budget(managed_bytes, snapshot_estimate, physical_space_available)
+}
+
+fn check_space_budget(
+    managed_bytes: u64,
+    snapshot_estimate: u64,
+    physical_space_available: u64,
+) -> Result<(), BootstrapError> {
+    let required_managed = managed_bytes
+        .checked_add(snapshot_estimate)
+        .and_then(|value| value.checked_add(MIGRATION_RESERVE));
+    let required_physical = snapshot_estimate.checked_add(MIGRATION_RESERVE);
+
+    if required_managed.is_none_or(|required| required > MANAGED_DATA_LIMIT) {
+        return Err(BootstrapError::InsufficientSpace(
+            "a cota operacional local de 5 GB seria excedida".into(),
+        ));
+    }
+    if required_physical.is_none_or(|required| physical_space_available < required) {
+        return Err(BootstrapError::InsufficientSpace(
+            "o espaço livre no volume é menor que o necessário para o snapshot".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn directory_size_without_links(root: &Path) -> std::io::Result<u64> {
+    let mut total = 0_u64;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            let metadata = std::fs::symlink_metadata(entry.path())?;
+            if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+                continue;
+            }
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            } else if metadata.is_file() {
+                total = total.saturating_add(metadata.len());
+            }
+        }
+    }
+    Ok(total)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn disk_space_available(root: &Path) -> Result<u64, BootstrapError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{core::PCWSTR, Win32::Storage::FileSystem::GetDiskFreeSpaceExW};
+
+    let mut path: Vec<u16> = root.as_os_str().encode_wide().collect();
+    path.push(0);
+    let mut available = 0_u64;
+    // SAFETY: path is null-terminated and all output pointers refer to initialized u64 storage.
+    unsafe {
+        GetDiskFreeSpaceExW(PCWSTR(path.as_ptr()), Some(&mut available), None, None)
+            .map_err(|_| std::io::Error::last_os_error())?;
+    }
+    Ok(available)
+}
+
+#[cfg(not(windows))]
+fn disk_space_available(_root: &Path) -> Result<u64, BootstrapError> {
+    // The shipped target is Windows. Non-Windows tests may supply an explicit space value.
+    Err(BootstrapError::InsufficientSpace(
+        "a consulta de espaço físico só está implementada para Windows".into(),
+    ))
 }
 
 fn prepare_data_directories(root: &Path) -> std::io::Result<()> {
@@ -145,6 +306,27 @@ mod tests {
         let second = create_data_directories(root.path()).expect("second bootstrap");
         assert_eq!(first, second);
         assert!(first.iter().all(|path| path.is_dir()));
+    }
+
+    #[test]
+    fn migration_space_preflight_rejects_insufficient_space_and_quota() {
+        assert!(check_space_budget(0, 1024, 0).is_err());
+        assert!(check_space_budget(MANAGED_DATA_LIMIT, 1, u64::MAX).is_err());
+        assert!(check_space_budget(0, 1024, MIGRATION_RESERVE + 1024).is_ok());
+    }
+
+    #[tokio::test]
+    async fn invalid_staged_snapshot_is_never_promoted() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let staging_path = root.path().join("snapshot.partial");
+        let backup_path = root.path().join("snapshot.db");
+        std::fs::write(&staging_path, b"invalid snapshot").expect("invalid staged file");
+
+        assert!(validate_and_promote_snapshot(&staging_path, &backup_path)
+            .await
+            .is_err());
+        assert!(staging_path.exists());
+        assert!(!backup_path.exists());
     }
 
     #[tokio::test]
@@ -199,7 +381,7 @@ mod tests {
             .expect("existing data");
         database.close().await;
 
-        let state = initialize_at(root.path())
+        let state = initialize_at_with_available_space(root.path(), Some(u64::MAX))
             .await
             .expect("bootstrap existing database");
         let backup_path = std::fs::read_dir(root.path().join("recovery"))
@@ -209,8 +391,9 @@ mod tests {
             .find(|path| {
                 path.file_name()
                     .is_some_and(|name| name.to_string_lossy().starts_with("pre-migration-"))
+                    && path.extension().is_some_and(|extension| extension == "db")
             })
-            .expect("pre-migration backup");
+            .expect("validated pre-migration backup");
         let backup = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(SqliteConnectOptions::new().filename(backup_path))
@@ -225,5 +408,144 @@ mod tests {
         assert!(state.database_path.exists());
         backup.close().await;
         state.database.close().await;
+    }
+
+    #[tokio::test]
+    async fn insufficient_space_preserves_original_and_does_not_promote_backup() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let database_path = root.path().join("database").join("career.db");
+        std::fs::create_dir_all(database_path.parent().expect("database directory"))
+            .expect("database directory creation");
+        let database = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true),
+            )
+            .await
+            .expect("create database");
+        sqlx::query("CREATE TABLE preserved_data (value TEXT NOT NULL)")
+            .execute(&database)
+            .await
+            .expect("create data table");
+        sqlx::query("INSERT INTO preserved_data (value) VALUES ('keep')")
+            .execute(&database)
+            .await
+            .expect("insert data");
+        database.close().await;
+        let result = initialize_at_with_available_space(root.path(), Some(0)).await;
+        assert!(matches!(result, Err(BootstrapError::InsufficientSpace(_))));
+        let preserved = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&database_path))
+            .await
+            .expect("reopen preserved database");
+        let value: String = sqlx::query_scalar("SELECT value FROM preserved_data")
+            .fetch_one(&preserved)
+            .await
+            .expect("preserved data remains readable");
+        assert_eq!(value, "keep");
+        preserved.close().await;
+        let recovery = std::fs::read_dir(root.path().join("recovery")).expect("recovery directory");
+        assert!(!recovery.filter_map(Result::ok).any(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "db")
+        }));
+    }
+
+    #[tokio::test]
+    async fn failed_migration_keeps_original_data_and_a_valid_recovery_snapshot() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let database_path = root.path().join("database").join("career.db");
+        std::fs::create_dir_all(database_path.parent().expect("database directory"))
+            .expect("database directory creation");
+        let database = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true),
+            )
+            .await
+            .expect("create database");
+        sqlx::query("CREATE TABLE preserved_data (value TEXT NOT NULL)")
+            .execute(&database)
+            .await
+            .expect("create data table");
+        sqlx::query("INSERT INTO preserved_data (value) VALUES ('keep')")
+            .execute(&database)
+            .await
+            .expect("insert preserved data");
+        sqlx::query("CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, installed_on BIGINT NOT NULL, success BOOLEAN NOT NULL, checksum BLOB NOT NULL, execution_time BIGINT NOT NULL)")
+            .execute(&database)
+            .await
+            .expect("migration ledger");
+        sqlx::query("INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time) VALUES (99, 'interrupted', 0, 0, X'', 0)")
+            .execute(&database)
+            .await
+            .expect("interrupted migration marker");
+        database.close().await;
+
+        let result = initialize_at_with_available_space(root.path(), Some(u64::MAX)).await;
+        assert!(matches!(result, Err(BootstrapError::Migration(_))));
+        let original = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&database_path))
+            .await
+            .expect("reopen original database");
+        let original_value: String = sqlx::query_scalar("SELECT value FROM preserved_data")
+            .fetch_one(&original)
+            .await
+            .expect("original data remains readable");
+        assert_eq!(original_value, "keep");
+        original.close().await;
+
+        let backup_path = std::fs::read_dir(root.path().join("recovery"))
+            .expect("recovery directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "db"))
+            .expect("validated snapshot after failed migration");
+        let backup = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(backup_path))
+            .await
+            .expect("open recovery snapshot");
+        let backup_value: String = sqlx::query_scalar("SELECT value FROM preserved_data")
+            .fetch_one(&backup)
+            .await
+            .expect("snapshot data remains readable");
+        assert_eq!(backup_value, "keep");
+        backup.close().await;
+    }
+
+    #[tokio::test]
+    async fn corrupt_database_fails_without_deleting_or_promoting_a_backup() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let database_path = root.path().join("database").join("career.db");
+        std::fs::create_dir_all(database_path.parent().expect("database directory"))
+            .expect("database directory creation");
+        let invalid_bytes = b"not a SQLite database";
+        std::fs::write(&database_path, invalid_bytes).expect("corrupt fixture");
+
+        assert!(
+            initialize_at_with_available_space(root.path(), Some(u64::MAX))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(&database_path).expect("preserved original"),
+            invalid_bytes
+        );
+        let recovery = std::fs::read_dir(root.path().join("recovery")).expect("recovery directory");
+        assert!(!recovery.filter_map(Result::ok).any(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "db")
+        }));
     }
 }

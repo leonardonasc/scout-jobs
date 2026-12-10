@@ -127,15 +127,14 @@ a:focus-visible {
   height: 28px;
   border-radius: 5px;
 }
-.workspace-switch:hover {
-  background: var(--soft);
-}
 .sidebar-nav {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   flex-direction: column;
   gap: 2px;
   margin-top: 28px;
+  overflow-y: auto;
 }
 .nav-heading {
   margin: 0 8px 7px;
@@ -174,6 +173,7 @@ a:focus-visible {
 }
 .sidebar-bottom {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 12px;
 }
@@ -274,22 +274,14 @@ a:focus-visible {
   align-items: center;
   gap: 14px;
 }
-.offline-badge {
+.local-badge {
   display: flex;
   align-items: center;
-  gap: 6px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
   color: var(--muted);
   font-size: 10.5px;
-}
-.offline-badge > span {
-  width: 6px;
-  height: 6px;
-}
-.top-avatar {
-  width: 25px;
-  height: 25px;
-  border: 0;
-  cursor: pointer;
 }
 .page-content {
   width: 100%;
@@ -452,6 +444,21 @@ h1 {
   border-top: 1px solid var(--border);
   color: var(--muted);
 }
+.stale-notice {
+  margin: 0 18px 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.diagnostic-icon.stale {
+  background: var(--soft);
+  color: var(--muted);
+}
+.diagnostic-state.stale {
+  color: var(--muted);
+}
 .query-error {
   display: flex;
   gap: 10px;
@@ -488,6 +495,17 @@ h1 {
 }
 .secondary-button:hover {
   background: var(--soft);
+}
+.secondary-button:disabled {
+  cursor: wait;
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .storage-card {
   margin-top: 16px;

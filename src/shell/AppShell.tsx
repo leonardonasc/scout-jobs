@@ -4,7 +4,6 @@ import {
   BriefcaseBusiness,
   CalendarDays,
   ChartNoAxesCombined,
-  ChevronDown,
   CircleHelp,
   FileText,
   LayoutDashboard,
@@ -64,16 +63,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             S
           </div>
           <span className="brand-name">Scout</span>
-          <button
-            className="icon-button workspace-switch"
-            aria-label="Selecionar espaço"
-            type="button"
-          >
-            <ChevronDown size={15} />
-          </button>
         </div>
         <nav className="sidebar-nav">
-          <p className="nav-heading">Workspace</p>
+          <p className="nav-heading">Área de trabalho</p>
           {workspaceLinks.map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
@@ -105,16 +97,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span>Pronto para começar</span>
           </div>
           <div className="user-row">
-            <div className="avatar">L</div>
+            <div className="avatar" aria-hidden="true">
+              <UserRound size={14} />
+            </div>
             <div className="user-meta">
               <strong>Perfil local</strong>
               <small>Dados neste dispositivo</small>
             </div>
             <button
               className="icon-button theme-switch"
-              aria-label={`Tema atual: ${theme}. Alterar tema`}
+              aria-label={`Tema atual: ${theme === "system" ? "sistema" : theme === "light" ? "claro" : "escuro"}. Alterar tema`}
               onClick={cycleTheme}
-              title={`Tema: ${theme}`}
+              title={`Tema: ${theme === "system" ? "sistema" : theme === "light" ? "claro" : "escuro"}`}
               type="button"
             >
               <ThemeIcon size={15} />
@@ -127,19 +121,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="breadcrumbs">
             <span>Scout</span>
             <span className="breadcrumb-separator">/</span>
-            <span className="current-crumb">Workspace</span>
+            <span className="current-crumb">Local</span>
           </div>
           <div className="topbar-actions">
-            <span className="offline-badge">
-              <span /> Offline
-            </span>
-            <button
-              className="avatar top-avatar"
-              aria-label="Perfil local"
-              type="button"
-            >
-              L
-            </button>
+            <span className="local-badge">Local</span>
           </div>
         </header>
         <section className="page-content">{children}</section>

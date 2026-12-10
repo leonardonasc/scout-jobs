@@ -1,6 +1,6 @@
 # Registro de decisões e pontos pendentes
 
-Data: 09/12/2026. Estado: planejamento, sem implementação. Decisões explicitamente selecionadas pelo usuário são prioritárias. Respostas curtas de avanço foram interpretadas como aprovação dos defaults recomendados; valores técnicos são propostas a validar.
+Data: 09/12/2026. Estado: decisões de produto registradas; a Fase 1 foi implementada e está em revisão. Decisões explicitamente selecionadas pelo usuário são prioritárias. Respostas curtas de avanço foram interpretadas como aprovação dos defaults recomendados; valores técnicos são propostas a validar.
 
 | ID | Decisão | Estado |
 |---|---|---|
@@ -41,3 +41,7 @@ Backups: meta de 7, não garantia quando espaço insuficiente; nunca remover úl
 - Distribuição Windows configurada para NSIS. O build release e o instalador foram gerados. WebView2 Runtime 158.0.4370.61 está instalado; rustup está no alvo `stable-x86_64-pc-windows-msvc`.
 - `vswhere` encontrou Visual Studio Build Tools 2022 como instalação incompleta/cancelada; `cl.exe` não foi encontrado. Mesmo assim, testes, build Tauri e bundle NSIS passaram neste ambiente. O componente segue como pré-requisito oficial a corrigir antes de depender de builds com crates nativos adicionais.
 - Scripts de validação estão no `package.json`: typecheck, Biome, rustfmt, `cargo check`, Clippy e testes Rust.
+- Correção de revisão da Fase 1: `typecheck` usa `tsc -b`; o app de desenvolvimento usa `%LOCALAPPDATA%\app.scout.jobs\dev`, isolado dos dados instalados. Falha de bootstrap mostra diálogo nativo e não abre a UI sem estado válido.
+- Backup pré-migration usa pré-checagem de cota operacional de 5 GB e espaço físico com reserva de 64 MiB, snapshot em staging, `PRAGMA integrity_check` e promoção por rename no mesmo volume. Retenção/StorageManager e restauração completa continuam para as fases 3/9.
+- Geist/Geist Mono locais não estão no repositório; o CSS mantém fontes de sistema como fallback. Inclusão das fontes licenciadas foi explicitamente adiada até confirmar e adicionar os arquivos/licenças; nenhuma fonte é baixada por CDN.
+- Os controles da Fase 1 identificam o ambiente como `Local`; troca de workspace, perfil e estado de rede seguem fora do escopo enquanto não houver comportamento implementado.
