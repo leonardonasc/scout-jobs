@@ -2,7 +2,7 @@
 
 Aplicativo desktop local-first para descobrir vagas, comparar requisitos com o perfil profissional e preparar candidaturas personalizadas. Windows, uso pessoal, sem infraestrutura mensal obrigatória.
 
-**Estado:** planejamento v1, 09/12/2026. Nenhum código de produto, build ou integração foi implementado neste pacote. Scout é nome provisório.
+**Estado:** Fase 1 implementada localmente e pronta para revisão. Shell desktop, diagnóstico IPC, bootstrap SQLite, migrations e instalador NSIS foram gerados. Scout é nome provisório.
 
 ## Como usar este pacote
 
