@@ -2,11 +2,48 @@
 
 Aplicativo desktop local-first para descobrir vagas, comparar requisitos com o perfil profissional e preparar candidaturas personalizadas. Windows, uso pessoal, sem infraestrutura mensal obrigatória.
 
-**Estado:** planejamento v1, 09/12/2026. Nenhum código de produto, build ou integração foi implementado neste pacote. Scout é nome provisório.
+**Estado:** fundação da Fase 1 em revisão. O shell, diagnóstico IPC, bootstrap SQLite e migration inicial estão implementados. Scout é nome provisório.
 
-## Como usar este pacote
+## Requisitos de desenvolvimento
 
-Copie `AGENTS.md` e a pasta `docs/` para a raiz do novo repositório. Este README pode ser usado como README inicial. Peça ao Codex para ler AGENTS.md, PRODUCT.md, REQUIREMENTS.md, ARCHITECTURE.md e ROADMAP.md antes de iniciar a fase 1. Leia os documentos específicos antes de alterar um domínio.
+- Windows 10/11 x64, Rust stable com alvo MSVC, Microsoft C++ Build Tools (Desktop development with C++) e WebView2 Runtime.
+- Bun para dependências e scripts; usuários do aplicativo instalado não precisam de Bun, Rust ou SQLite separados.
+
+## Instalar e executar
+
+Na raiz do repositório, no PowerShell:
+
+```powershell
+bun install --frozen-lockfile
+bun run tauri dev
+```
+
+Validações e build do instalador NSIS:
+
+```powershell
+bun run typecheck
+bun run lint
+bun run fmt:rust
+bun run check:rust
+bun run lint:rust
+bun run test:rust
+bun run tauri build --bundles nsis
+```
+
+O instalador x64 é gerado em `src-tauri/target/release/bundle/nsis/`. Build do instalador requer o toolchain MSVC e o WebView2 Runtime no Windows.
+
+## Dados e recuperação
+
+- Instalação: `%LOCALAPPDATA%\app.scout.jobs\database\career.db`.
+- Execução `tauri dev`: `%LOCALAPPDATA%\app.scout.jobs\dev\database\career.db`, isolada dos dados da instalação.
+- Antes de migration em banco existente, o aplicativo verifica cota/espaço, grava snapshot em staging, valida `PRAGMA integrity_check` e só então promove o arquivo em `recovery/`.
+- Se o bootstrap falhar, uma mensagem nativa orienta a preservar `%LOCALAPPDATA%\app.scout.jobs`. A restauração guiada e ferramentas completas de recuperação ficam para a Fase 9.
+
+Esta versão ainda não tem tray nem execução contínua ao fechar a janela. O fluxo manual de backup/restauração também não faz parte da Fase 1.
+
+## Documentação do projeto
+
+Leia `AGENTS.md` e os documentos de `docs/` antes de alterar um domínio.
 
 | Arquivo | Finalidade |
 |---|---|
