@@ -484,7 +484,7 @@ h1 {
   height: 31px;
   align-items: center;
   gap: 7px;
-  margin-top: 11px;
+  margin-top: 0;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -498,6 +498,28 @@ h1 {
 }
 .secondary-button:disabled {
   cursor: wait;
+}
+.refresh-controls {
+  display: flex;
+  min-width: 210px;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin-top: 11px;
+}
+.refresh-meta,
+.refresh-success {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.3;
+  text-align: right;
+}
+.refresh-success {
+  color: var(--green);
 }
 .spin {
   animation: spin 1s linear infinite;
@@ -596,5 +618,8 @@ h1 {
   *::after {
     scroll-behavior: auto;
     transition-duration: 0.01ms;
+  }
+  .spin {
+    animation: none;
   }
 }

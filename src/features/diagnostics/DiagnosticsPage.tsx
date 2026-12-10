@@ -7,6 +7,7 @@ import {
   FolderOpen,
   RefreshCw,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   getHealth,
@@ -69,11 +70,57 @@ function HealthDetails({ health }: { health: HealthResponse }) {
 }
 
 export function DiagnosticsPage() {
+  const refreshInProgress = useRef(false);
+  const successTimer = useRef<number | null>(null);
+  const [refreshSucceededAt, setRefreshSucceededAt] = useState<number | null>(
+    null,
+  );
   const query = useQuery({
     queryKey: ["system", "health"],
     queryFn: getHealth,
     retry: 0,
   });
+
+  useEffect(
+    () => () => {
+      if (successTimer.current !== null) {
+        window.clearTimeout(successTimer.current);
+      }
+    },
+    [],
+  );
+
+  async function refreshHealth() {
+    if (refreshInProgress.current) return;
+    refreshInProgress.current = true;
+    setRefreshSucceededAt(null);
+    if (successTimer.current !== null) {
+      window.clearTimeout(successTimer.current);
+      successTimer.current = null;
+    }
+
+    try {
+      const result = await query.refetch();
+      if (result.isSuccess) {
+        setRefreshSucceededAt(result.dataUpdatedAt);
+        successTimer.current = window.setTimeout(() => {
+          setRefreshSucceededAt(null);
+          successTimer.current = null;
+        }, 4000);
+      }
+    } finally {
+      refreshInProgress.current = false;
+    }
+  }
+
+  function formatLocalTime(timestamp: number) {
+    return new Intl.DateTimeFormat("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(timestamp);
+  }
+
   return (
     <div className="diagnostics-page">
       <div className="page-title-row">
@@ -84,18 +131,32 @@ export function DiagnosticsPage() {
             Estado do aplicativo e dos recursos locais neste dispositivo.
           </p>
         </div>
-        <Button
-          className="secondary-button"
-          disabled={query.isFetching}
-          onClick={() => void query.refetch()}
-          type="button"
-        >
-          <RefreshCw
-            className={query.isFetching ? "spin" : undefined}
-            size={15}
-          />
-          {query.isFetching ? "Atualizando…" : "Atualizar"}
-        </Button>
+        <div className="refresh-controls">
+          <Button
+            className="secondary-button"
+            disabled={query.isFetching}
+            onClick={() => void refreshHealth()}
+            type="button"
+            aria-busy={query.isFetching}
+          >
+            <RefreshCw
+              className={query.isFetching ? "spin" : undefined}
+              size={15}
+            />
+            {query.isFetching ? "Atualizando…" : "Atualizar"}
+          </Button>
+          {query.dataUpdatedAt > 0 && (
+            <span className="refresh-meta">
+              Última verificação: {formatLocalTime(query.dataUpdatedAt)}
+            </span>
+          )}
+          {refreshSucceededAt !== null && (
+            <span className="refresh-success" role="status" aria-live="polite">
+              <Check size={13} />
+              Verificação concluída às {formatLocalTime(refreshSucceededAt)}
+            </span>
+          )}
+        </div>
       </div>
       <section className="diagnostic-card">
         <div className="card-heading">
