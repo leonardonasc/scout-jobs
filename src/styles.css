@@ -823,6 +823,75 @@ h1 {
   min-width: 0;
   height: 34px;
 }
+.multi-select-popover {
+  position: relative;
+  color: var(--muted);
+  font-size: 10px;
+}
+.multi-select-popover > summary {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--foreground);
+  cursor: pointer;
+  list-style: none;
+}
+.multi-select-popover > summary::-webkit-details-marker {
+  display: none;
+}
+.multi-select-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 5px);
+  left: 0;
+  width: min(280px, 80vw);
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgb(0 0 0 / 18%);
+}
+.multi-select-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.multi-select-actions button {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}
+.multi-select-hint {
+  margin: 8px 0;
+}
+.seniority-options {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.seniority-options .source-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.jobs-more {
+  justify-self: center;
+  margin: 4px 0 14px;
+}
+.location-warning {
+  color: var(--warning, #9a5c00);
+  font-size: 10px;
+}
 .jobs-state {
   max-width: 840px;
   padding: 20px;

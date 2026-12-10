@@ -958,6 +958,7 @@ dependencies = [
  "cssparser",
  "foldhash 0.2.0",
  "html5ever",
+ "memchr",
  "precomputed-hash",
  "selectors",
  "tendril",
@@ -3654,6 +3655,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 name = "scout"
 version = "0.1.0"
 dependencies = [
+ "dom_query",
  "httpdate",
  "reqwest",
  "serde",
@@ -3665,6 +3667,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "windows",
  "wiremock",

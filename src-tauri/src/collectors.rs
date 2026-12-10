@@ -25,7 +25,7 @@ pub enum CollectorError {
     #[error("falha de rede")]
     NetworkFailure,
     #[error("limite da fonte (429) excedido")]
-    RateLimited,
+    RateLimited { retry_after_seconds: u64 },
     #[error("a fonte recusou o acesso")]
     AccessDenied,
     #[error("a fonte retornou erro temporário")]
@@ -67,45 +67,36 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
 
     let seniority = infer_seniority(&title);
     let seniority_key = seniority.as_deref().unwrap_or("unknown");
-    if !filter
-        .seniorities
-        .iter()
-        .any(|allowed| normalize_text(allowed) == seniority_key)
+    if !filter.seniorities.is_empty()
+        && !filter
+            .seniorities
+            .iter()
+            .any(|allowed| normalize_text(allowed) == seniority_key)
     {
         return None;
     }
 
     let location = job.location_text.as_deref().unwrap_or_default();
-    let combined = normalize_text(&format!(
-        "{location} {}",
-        job.description_plain.as_deref().unwrap_or_default()
-    ));
-    let workplace = if contains_any(
-        &combined,
-        &["remote", "remoto", "work from home", "home office"],
-    ) {
-        Some("remote".to_owned())
-    } else if contains_any(
-        &combined,
-        &[
-            "hybrid",
-            "hibrido",
-            "hibrida",
-            "presencial",
-            "on-site",
-            "onsite",
-        ],
-    ) {
-        Some(
-            if contains_any(&combined, &["hybrid", "hibrido", "hibrida"]) {
-                "hybrid"
-            } else {
-                "onsite"
-            }
-            .to_owned(),
-        )
-    } else {
-        None
+    let combined = normalize_text(location);
+    let structured_workplace = job.workplace_type.as_deref().map(normalize_text);
+    let workplace = match structured_workplace.as_deref() {
+        Some("remote" | "remoto") => Some("remote".to_owned()),
+        Some("hybrid" | "hibrido" | "hibrida") => Some("hybrid".to_owned()),
+        Some("onsite" | "on-site" | "presencial") => Some("onsite".to_owned()),
+        _ if contains_any(
+            &combined,
+            &["remote", "remoto", "work from home", "home office"],
+        ) =>
+        {
+            Some("remote".to_owned())
+        }
+        _ if contains_any(&combined, &["hybrid", "hibrido", "hibrida"]) => {
+            Some("hybrid".to_owned())
+        }
+        _ if contains_any(&combined, &["onsite", "on-site", "presencial"]) => {
+            Some("onsite".to_owned())
+        }
+        _ => None,
     };
     let country_code = if contains_any(&combined, &["brasil", "brazil"]) {
         Some("BR".to_owned())
@@ -116,6 +107,29 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
     } else {
         None
     };
+    let text_country = country_code;
+    let structured_country = job.country_code.as_deref().map(str::to_ascii_uppercase);
+    let country_conflict = structured_country
+        .as_deref()
+        .zip(text_country.as_deref())
+        .is_some_and(|(a, b)| a != b);
+    let country_code = if country_conflict {
+        None
+    } else {
+        structured_country.or(text_country)
+    };
+    let restricted_outside_brazil = contains_any(
+        &combined,
+        &[
+            "us only",
+            "usa only",
+            "united states only",
+            "must be in the us",
+            "must reside in the us",
+            "only in canada",
+            "canada only",
+        ],
+    );
     let region = normalize_text(&filter.region);
     if country_code
         .as_deref()
@@ -130,6 +144,9 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
     {
         return None;
     }
+    if workplace.as_deref() == Some("remote") && restricted_outside_brazil {
+        return None;
+    }
     if matches!(workplace.as_deref(), Some("hybrid" | "onsite"))
         && !region.is_empty()
         && !normalize_text(location).contains(&region)
@@ -138,7 +155,7 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
         return None;
     }
 
-    let location_warning = country_code.is_none() || workplace.is_none();
+    let location_warning = country_conflict || country_code.is_none() || workplace.is_none();
     Some(FilteredJob {
         job,
         seniority,
@@ -149,41 +166,64 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
 }
 
 fn role_matches(title: &str, role: &str) -> bool {
-    let role_tokens = role
-        .split_whitespace()
-        .filter(|token| !matches!(*token, "de" | "da" | "do" | "em" | "para"))
-        .collect::<Vec<_>>();
+    let mut role_tokens = semantic_tokens(role);
+    if role_tokens.iter().any(|token| token == "software_role") {
+        role_tokens.retain(|token| token != "software");
+    }
     if role_tokens.is_empty() {
         return false;
     }
-    let title_tokens = title.split_whitespace().collect::<Vec<_>>();
-    role_tokens.iter().all(|role_token| {
-        title_tokens.iter().any(|title_token| {
-            *title_token == *role_token
-                || role_token.ends_with('o')
-                    && role_token.len() > 3
-                    && title_token.starts_with(&role_token[..role_token.len() - 1])
-        })
-    })
+    let title_tokens = semantic_tokens(title);
+    role_tokens
+        .iter()
+        .all(|role_token| title_tokens.contains(role_token))
 }
 
 fn infer_seniority(title: &str) -> Option<String> {
-    if contains_any(title, &["intern", "estagio", "estagiario", "estagiaria"]) {
+    let tokens = title
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect::<Vec<_>>();
+    if tokens.iter().any(|token| {
+        matches!(
+            *token,
+            "intern" | "internship" | "estagio" | "estagiario" | "estagiaria"
+        )
+    }) {
         Some("internship".to_owned())
-    } else if contains_any(title, &["junior", "jr.", " jr "]) {
+    } else if tokens.contains(&"trainee") {
+        Some("trainee".to_owned())
+    } else if tokens.iter().any(|token| matches!(*token, "junior" | "jr")) {
         Some("junior".to_owned())
-    } else if contains_any(title, &["senior", "sr.", " sr "]) {
+    } else if tokens.iter().any(|token| matches!(*token, "senior" | "sr")) {
         Some("senior".to_owned())
-    } else if contains_any(title, &["lead", "principal", "staff", "head of"]) {
+    } else if tokens
+        .iter()
+        .any(|token| matches!(*token, "lead" | "principal" | "staff" | "head"))
+    {
         Some("lead".to_owned())
-    } else if contains_any(
-        title,
-        &["mid-level", "mid level", "pleno", "plena", "intermediate"],
-    ) {
+    } else if tokens
+        .iter()
+        .any(|token| matches!(*token, "mid" | "pleno" | "plena" | "intermediate"))
+    {
         Some("mid".to_owned())
     } else {
         None
     }
+}
+
+fn semantic_tokens(value: &str) -> Vec<String> {
+    normalize_text(value)
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty() && !matches!(*token, "de" | "da" | "do" | "em" | "para"))
+        .map(|token| match token {
+            "engenheiro" | "engenheira" | "engenharia" | "engineer" | "developer"
+            | "desenvolvedor" | "desenvolvedora" | "desenvolvimento" => "software_role".to_owned(),
+            "jr" | "junior" => "junior".to_owned(),
+            "sr" | "senior" => "senior".to_owned(),
+            other => other.to_owned(),
+        })
+        .collect()
 }
 
 fn normalize_text(value: &str) -> String {
@@ -241,12 +281,20 @@ struct LeverJob {
     categories: Option<LeverCategories>,
     #[serde(rename = "workplaceType", default)]
     workplace_type: Option<String>,
+    #[serde(default)]
+    country: Option<String>,
+    #[serde(default, rename = "createdAt")]
+    created_at: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, Default)]
 struct LeverCategories {
     #[serde(default)]
     location: Option<String>,
+    #[serde(default)]
+    commitment: Option<String>,
+    #[serde(default, rename = "allLocations")]
+    all_locations: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -277,6 +325,20 @@ struct AshbyJob {
     description_html: Option<String>,
     #[serde(default)]
     address: Option<AshbyAddress>,
+    #[serde(default, rename = "secondaryLocations")]
+    secondary_locations: Vec<AshbySecondaryLocation>,
+    #[serde(default, rename = "publishedAt")]
+    published_at: Option<String>,
+    #[serde(default, rename = "employmentType")]
+    employment_type: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct AshbySecondaryLocation {
+    #[serde(default)]
+    location: Option<String>,
+    #[serde(default)]
+    address: Option<AshbyPostalAddress>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -323,6 +385,11 @@ pub struct CollectedJob {
     pub original_url: String,
     pub description_plain: Option<String>,
     pub location_text: Option<String>,
+    pub country_code: Option<String>,
+    pub workplace_type: Option<String>,
+    pub employment_type: Option<String>,
+    pub published_at: Option<i64>,
+    pub company_name: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -338,6 +405,7 @@ pub(crate) trait HttpTransport: Sync {
 
 const MAX_JOBS_PER_RESPONSE: usize = 5_000;
 const MAX_DESCRIPTION_CHARS: usize = 100_000;
+const MAX_COLLECTION_BYTES: usize = 40 * 1024 * 1024;
 
 impl HttpTransport for SafeHttpClient {
     async fn get(&self, url: &Url) -> Result<HttpResponse, CollectorError> {
@@ -354,7 +422,7 @@ pub(crate) async fn fetch_greenhouse(
     for attempt in 0..=3 {
         let response = match transport.get(&url).await {
             Ok(response) => response,
-            Err(error) if attempt < 3 => {
+            Err(error @ CollectorError::NetworkFailure) if attempt < 3 => {
                 last_error = error;
                 tokio::time::sleep(backoff(attempt, None)).await;
                 continue;
@@ -370,12 +438,12 @@ pub(crate) async fn fetch_greenhouse(
                     .retry_after
                     .is_some_and(|delay| delay > Duration::from_secs(30))
                 {
-                    return Err(CollectorError::RateLimited);
+                    return Err(rate_limited_error(response.retry_after));
                 }
                 tokio::time::sleep(backoff(attempt, response.retry_after)).await;
                 continue;
             }
-            return Err(CollectorError::RateLimited);
+            return Err(rate_limited_error(response.retry_after));
         }
         if response.status.is_server_error() {
             if attempt < 3 {
@@ -418,11 +486,21 @@ async fn fetch_lever(
     const PAGE_SIZE: u32 = 100;
     const MAX_PAGES: u32 = 20;
     let mut jobs = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut total_bytes = 0usize;
     for page in 0..MAX_PAGES {
         let url = lever_jobs_url(site, page, PAGE_SIZE, eu)?;
         let response = fetch_with_retries(&url, transport).await?;
         if !response.status.is_success() {
             return Err(status_error(response.status));
+        }
+        total_bytes = total_bytes.saturating_add(response.body.len());
+        if total_bytes > MAX_COLLECTION_BYTES {
+            return Ok(CollectionResult {
+                jobs,
+                complete: false,
+                pages_scanned: page + 1,
+            });
         }
         let batch = parse_lever_jobs(&response.body)?;
         if batch.len() > PAGE_SIZE as usize
@@ -431,7 +509,21 @@ async fn fetch_lever(
             return Err(CollectorError::ResponseTooLarge);
         }
         let count = batch.len();
-        jobs.extend(batch);
+        let mut duplicate_id = false;
+        for job in batch {
+            if !seen_ids.insert(job.external_id.clone()) {
+                duplicate_id = true;
+                break;
+            }
+            jobs.push(job);
+        }
+        if duplicate_id {
+            return Ok(CollectionResult {
+                jobs,
+                complete: false,
+                pages_scanned: page + 1,
+            });
+        }
         if count < PAGE_SIZE as usize {
             return Ok(CollectionResult {
                 jobs,
@@ -467,7 +559,7 @@ async fn fetch_with_retries(
     for attempt in 0..=3 {
         let response = match transport.get(url).await {
             Ok(response) => response,
-            Err(error) if attempt < 3 => {
+            Err(error @ CollectorError::NetworkFailure) if attempt < 3 => {
                 last_error = error;
                 tokio::time::sleep(backoff(attempt, None)).await;
                 continue;
@@ -483,12 +575,12 @@ async fn fetch_with_retries(
                     .retry_after
                     .is_some_and(|delay| delay > Duration::from_secs(30))
                 {
-                    return Err(CollectorError::RateLimited);
+                    return Err(rate_limited_error(response.retry_after));
                 }
                 tokio::time::sleep(backoff(attempt, response.retry_after)).await;
                 continue;
             }
-            return Err(CollectorError::RateLimited);
+            return Err(rate_limited_error(response.retry_after));
         }
         if response.status.is_server_error() {
             if attempt < 3 {
@@ -512,7 +604,7 @@ fn status_error(status: StatusCode) -> CollectorError {
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         CollectorError::AccessDenied
     } else if status == StatusCode::TOO_MANY_REQUESTS {
-        CollectorError::RateLimited
+        rate_limited_error(None)
     } else {
         CollectorError::RemoteFailure
     }
@@ -529,8 +621,14 @@ fn parse_lever_jobs(body: &str) -> Result<Vec<CollectedJob>, CollectorError> {
 
 fn normalize_lever_job(job: LeverJob) -> Result<CollectedJob, CollectorError> {
     let title = job.text.trim();
-    let location = job.categories.and_then(|categories| categories.location);
-    let location = match (location, job.workplace_type) {
+    let categories = job.categories.unwrap_or_default();
+    let workplace_type = job.workplace_type;
+    let mut locations = categories.all_locations;
+    if let Some(primary) = categories.location.filter(|value| !value.trim().is_empty()) {
+        locations.insert(0, primary);
+    }
+    let mut location = (!locations.is_empty()).then(|| locations.join(" · "));
+    let location = match (location.take(), workplace_type.clone()) {
         (Some(location), Some(workplace)) => Some(format!("{location}, {workplace}")),
         (Some(location), None) => Some(location),
         (None, Some(workplace)) => Some(workplace),
@@ -544,7 +642,10 @@ fn normalize_lever_job(job: LeverJob) -> Result<CollectedJob, CollectorError> {
     {
         return Err(CollectorError::InvalidPayload);
     }
-    let description = job.description_plain.or(job.description);
+    let description = job
+        .description_plain
+        .map(|text| normalize_plain_text(&text))
+        .or_else(|| job.description.map(|html| html_to_plain_text(&html)));
     if description
         .as_ref()
         .is_some_and(|description| description.chars().count() > MAX_DESCRIPTION_CHARS)
@@ -555,11 +656,13 @@ fn normalize_lever_job(job: LeverJob) -> Result<CollectedJob, CollectorError> {
         external_id: job.id,
         title: title.to_owned(),
         original_url: job.hosted_url,
-        description_plain: description
-            .as_deref()
-            .map(html_to_plain_text)
-            .filter(|description| !description.is_empty()),
+        description_plain: description.filter(|description| !description.is_empty()),
         location_text: location,
+        country_code: job.country.as_deref().and_then(normalize_country_code),
+        workplace_type,
+        employment_type: categories.commitment,
+        published_at: job.created_at,
+        company_name: None,
     })
 }
 
@@ -578,26 +681,27 @@ fn parse_ashby_collection(body: &str) -> Result<CollectionResult, CollectorError
         }
         jobs.push(normalize_ashby_job(job)?);
     }
+    let (jobs, unique) = unique_jobs(jobs);
     Ok(CollectionResult {
         jobs,
-        complete: true,
+        complete: unique,
         pages_scanned: 1,
     })
 }
 
 fn normalize_ashby_job(job: AshbyJob) -> Result<CollectedJob, CollectorError> {
     let title = job.title.trim();
-    let address = job
+    let postal = job
         .address
         .and_then(|address| address.postal_address)
-        .map(|postal| {
-            [postal.locality, postal.region, postal.country]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .filter(|address| !address.is_empty());
+        .unwrap_or_default();
+    let country_code = postal.country.as_deref().and_then(normalize_country_code);
+    let address = [postal.locality, postal.region, postal.country]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let address = (!address.is_empty()).then_some(address);
     let mut location = job.location;
     if let Some(address) = address {
         location = Some(match location {
@@ -605,10 +709,39 @@ fn normalize_ashby_job(job: AshbyJob) -> Result<CollectedJob, CollectorError> {
             _ => address,
         });
     }
-    if let Some(workplace) = job.workplace_type {
+    if let Some(workplace) = job.workplace_type.clone() {
         location = Some(match location {
             Some(location) if !location.trim().is_empty() => format!("{location}, {workplace}"),
             _ => workplace,
+        });
+    }
+    let mut secondary_locations = Vec::new();
+    for secondary in job.secondary_locations {
+        let name = secondary.location.unwrap_or_default();
+        let place = secondary
+            .address
+            .map(|address| {
+                [address.locality, address.region, address.country]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let item = [name, place]
+            .into_iter()
+            .filter(|v| !v.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" — ");
+        if !item.is_empty() && !secondary_locations.contains(&item) {
+            secondary_locations.push(item);
+        }
+    }
+    if !secondary_locations.is_empty() {
+        let secondary = format!("Locais secundários: {}", secondary_locations.join("; "));
+        location = Some(match location {
+            Some(primary) if !primary.trim().is_empty() => format!("{primary}; {secondary}"),
+            _ => secondary,
         });
     }
     if title.is_empty() || title.chars().count() > 500 || !is_safe_job_url(&job.job_url) {
@@ -623,7 +756,10 @@ fn normalize_ashby_job(job: AshbyJob) -> Result<CollectedJob, CollectorError> {
         })
         .filter(|id| !id.is_empty() && id.len() <= 200)
         .ok_or(CollectorError::InvalidPayload)?;
-    let description = job.description_plain.or(job.description_html);
+    let description = job
+        .description_plain
+        .map(|text| normalize_plain_text(&text))
+        .or_else(|| job.description_html.map(|html| html_to_plain_text(&html)));
     if description
         .as_ref()
         .is_some_and(|description| description.chars().count() > MAX_DESCRIPTION_CHARS)
@@ -634,12 +770,33 @@ fn normalize_ashby_job(job: AshbyJob) -> Result<CollectedJob, CollectorError> {
         external_id,
         title: title.to_owned(),
         original_url: job.job_url,
-        description_plain: description
-            .as_deref()
-            .map(html_to_plain_text)
-            .filter(|description| !description.is_empty()),
+        description_plain: description.filter(|description| !description.is_empty()),
         location_text: location,
+        country_code,
+        workplace_type: job.workplace_type,
+        employment_type: job.employment_type,
+        published_at: job.published_at.as_deref().and_then(parse_published_at),
+        company_name: None,
     })
+}
+
+fn normalize_country_code(value: &str) -> Option<String> {
+    let normalized = normalize_text(value);
+    match normalized.as_str() {
+        "br" | "brazil" | "brasil" => Some("BR".into()),
+        "us" | "usa" | "united states" | "united states of america" => Some("US".into()),
+        "ca" | "canada" => Some("CA".into()),
+        _ if value.len() == 2 && value.bytes().all(|b| b.is_ascii_alphabetic()) => {
+            Some(value.to_ascii_uppercase())
+        }
+        _ => None,
+    }
+}
+
+fn parse_published_at(value: &str) -> Option<i64> {
+    let parsed =
+        time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()?;
+    i64::try_from(parsed.unix_timestamp_nanos() / 1_000_000).ok()
 }
 
 fn backoff(attempt: u32, retry_after: Option<Duration>) -> Duration {
@@ -655,6 +812,15 @@ fn backoff(attempt: u32, retry_after: Option<Duration>) -> Duration {
         .min(Duration::from_secs(30))
 }
 
+fn rate_limited_error(retry_after: Option<Duration>) -> CollectorError {
+    CollectorError::RateLimited {
+        retry_after_seconds: retry_after
+            .unwrap_or(Duration::from_secs(30))
+            .as_secs()
+            .max(1),
+    }
+}
+
 fn parse_greenhouse_collection(body: &str) -> Result<CollectionResult, CollectorError> {
     let response: GreenhouseResponse =
         serde_json::from_str(body).map_err(|_| CollectorError::InvalidJson)?;
@@ -662,17 +828,32 @@ fn parse_greenhouse_collection(body: &str) -> Result<CollectionResult, Collector
         return Err(CollectorError::ResponseTooLarge);
     }
     let expected_total = response.meta.as_ref().map(|meta| meta.total);
-    let jobs = response
+    let parsed = response
         .jobs
         .into_iter()
         .map(normalize_greenhouse_job)
         .collect::<Result<Vec<_>, _>>()?;
-    let complete = expected_total.is_some_and(|total| total == jobs.len());
+    let (jobs, unique) = unique_jobs(parsed);
+    let complete = unique && expected_total.is_some_and(|total| total == jobs.len());
     Ok(CollectionResult {
         jobs,
         complete,
         pages_scanned: 1,
     })
+}
+
+fn unique_jobs(jobs: Vec<CollectedJob>) -> (Vec<CollectedJob>, bool) {
+    let mut ids = std::collections::HashSet::new();
+    let mut unique = Vec::with_capacity(jobs.len());
+    let mut complete = true;
+    for job in jobs {
+        if ids.insert(job.external_id.clone()) {
+            unique.push(job);
+        } else {
+            complete = false;
+        }
+    }
+    (unique, complete)
 }
 
 fn normalize_greenhouse_job(job: GreenhouseJob) -> Result<CollectedJob, CollectorError> {
@@ -702,6 +883,11 @@ fn normalize_greenhouse_job(job: GreenhouseJob) -> Result<CollectedJob, Collecto
             .and_then(|location| location.name)
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty()),
+        country_code: None,
+        workplace_type: None,
+        employment_type: None,
+        published_at: None,
+        company_name: None,
     })
 }
 
@@ -709,7 +895,7 @@ pub fn parse_greenhouse_jobs(body: &str) -> Result<Vec<CollectedJob>, CollectorE
     parse_greenhouse_collection(body).map(|collection| collection.jobs)
 }
 
-fn is_safe_job_url(value: &str) -> bool {
+pub(crate) fn is_safe_job_url(value: &str) -> bool {
     let Ok(url) = Url::parse(value) else {
         return false;
     };
@@ -724,20 +910,16 @@ fn is_safe_job_url(value: &str) -> bool {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let supported_posting = match host {
+    let supported_host_and_shape = match host {
         "boards.greenhouse.io" | "job-boards.greenhouse.io" => {
-            segments.len() == 3
-                && segments[1] == "jobs"
-                && segments[2].bytes().all(|byte| byte.is_ascii_digit())
+            segments.len() >= 3 && segments[1] == "jobs"
         }
-        "jobs.lever.co" | "jobs.eu.lever.co" | "jobs.ashbyhq.com" => {
-            segments.len() == 2 && segments[1].len() >= 8
-        }
+        "jobs.lever.co" | "jobs.eu.lever.co" | "jobs.ashbyhq.com" => segments.len() >= 2,
         _ => false,
     };
     value.len() <= 2048
         && url.scheme() == "https"
-        && supported_posting
+        && supported_host_and_shape
         && url.username().is_empty()
         && url.password().is_none()
         && url.port().is_none_or(|port| matches!(port, 80 | 443))
@@ -745,43 +927,25 @@ fn is_safe_job_url(value: &str) -> bool {
 }
 
 fn html_to_plain_text(html: &str) -> String {
-    let mut output = String::new();
-    let mut inside_tag = false;
-    let mut tag = String::new();
-    let mut skip_tag: Option<String> = None;
-    for character in html.chars() {
-        if character == '<' {
-            inside_tag = true;
-            tag.clear();
-            output.push(' ');
-            continue;
-        }
-        if inside_tag {
-            if character == '>' {
-                inside_tag = false;
-                let trimmed = tag.trim().trim_start_matches('/').to_ascii_lowercase();
-                let name = trimmed.split_ascii_whitespace().next().unwrap_or_default();
-                if tag.trim_start().starts_with('/') {
-                    if skip_tag.as_deref() == Some(name) {
-                        skip_tag = None;
-                    }
-                } else if name == "script" || name == "style" {
-                    skip_tag = Some(name.to_owned());
-                }
-                output.push(' ');
-            } else if tag.len() < 128 {
-                tag.push(character);
-            }
-            continue;
-        }
-        if skip_tag.is_none() {
-            output.push(character);
-        }
-    }
-    decode_common_entities(&output)
-        .split_whitespace()
+    let encoded_markup = html.contains("&lt;") || html.contains("&#60;") || html.contains("&#x3c;");
+    let decoded = if encoded_markup {
+        decode_common_entities(html)
+    } else {
+        html.to_owned()
+    };
+    let document = dom_query::Document::fragment(decoded);
+    document.nip("script, style, noscript, template").remove();
+    normalize_plain_text(&document.formatted_text())
+}
+
+fn normalize_plain_text(value: &str) -> String {
+    value
+        .lines()
+        .map(str::trim)
         .collect::<Vec<_>>()
-        .join(" ")
+        .join("\n")
+        .trim()
+        .to_owned()
 }
 
 fn decode_common_entities(text: &str) -> String {
@@ -791,6 +955,10 @@ fn decode_common_entities(text: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&nbsp;", " ")
+        .replace("&#60;", "<")
+        .replace("&#62;", ">")
+        .replace("&#x3c;", "<")
+        .replace("&#x3e;", ">")
 }
 
 #[cfg(test)]
@@ -857,7 +1025,10 @@ mod tests {
     #[test]
     fn strips_markup_and_script_content_as_plain_text() {
         let text = html_to_plain_text("<h1>Vaga</h1><script>alert(1)</script><p>Texto seguro</p>");
-        assert_eq!(text, "Vaga Texto seguro");
+        assert!(!text.contains("alert(1)"));
+        assert!(text.contains("Vaga"));
+        assert!(text.contains("Texto seguro"));
+        assert!(text.contains('\n'));
     }
 
     #[test]
@@ -910,6 +1081,11 @@ mod tests {
             original_url: "https://boards.greenhouse.io/acme/jobs/9".into(),
             description_plain: None,
             location_text: Some("Remote".into()),
+            country_code: None,
+            workplace_type: None,
+            employment_type: None,
+            published_at: None,
+            company_name: None,
         };
         let accepted = filter_job(candidate.clone(), &filter).expect("role match retained");
         assert!(accepted.location_warning);
@@ -935,8 +1111,86 @@ mod tests {
             original_url: "https://boards.greenhouse.io/acme/jobs/10".into(),
             description_plain: None,
             location_text: None,
+            country_code: None,
+            workplace_type: None,
+            employment_type: None,
+            published_at: None,
+            company_name: None,
         };
         assert!(filter_job(candidate, &filter).is_some());
+    }
+
+    #[test]
+    fn seniority_empty_means_all_and_token_boundaries_avoid_false_matches() {
+        let mut all = SourceFilter {
+            desired_roles: vec!["software engineer".into()],
+            seniorities: vec![],
+            region: String::new(),
+            remote_brazil: true,
+        };
+        let mut candidate = CollectedJob {
+            external_id: "41".into(),
+            title: "International Software Developer".into(),
+            original_url: "https://boards.greenhouse.io/acme/jobs/41".into(),
+            description_plain: Some("Remote team. US only. Offices in Brazil.".into()),
+            location_text: Some("Remote".into()),
+            country_code: Some("BR".into()),
+            workplace_type: Some("Remote".into()),
+            employment_type: None,
+            published_at: None,
+            company_name: None,
+        };
+        let filtered = filter_job(candidate.clone(), &all).expect("empty means all");
+        assert_eq!(filtered.seniority, None);
+
+        candidate.title = "Backend Engineer Jr".into();
+        all.desired_roles = vec!["desenvolvedora de software".into()];
+        all.seniorities = vec!["junior".into()];
+        assert_eq!(
+            filter_job(candidate.clone(), &all)
+                .unwrap()
+                .seniority
+                .as_deref(),
+            Some("junior")
+        );
+
+        candidate.title = "Trainee Software Developer".into();
+        all.seniorities = vec!["trainee".into()];
+        assert_eq!(
+            filter_job(candidate, &all).unwrap().seniority.as_deref(),
+            Some("trainee")
+        );
+    }
+
+    #[test]
+    fn description_does_not_prove_remote_brazil_and_structured_location_conflicts_warn() {
+        let filter = SourceFilter {
+            desired_roles: vec!["software engineer".into()],
+            seniorities: vec![],
+            region: String::new(),
+            remote_brazil: true,
+        };
+        let mut candidate = CollectedJob {
+            external_id: "42".into(),
+            title: "Software Engineer".into(),
+            original_url: "https://boards.greenhouse.io/acme/jobs/42".into(),
+            description_plain: Some("Remote team. US only. Offices in Brazil.".into()),
+            location_text: Some("Remote".into()),
+            country_code: None,
+            workplace_type: None,
+            employment_type: None,
+            published_at: None,
+            company_name: None,
+        };
+        let unknown = filter_job(candidate.clone(), &filter).expect("unknown retained");
+        assert_eq!(unknown.country_code, None);
+        assert!(unknown.location_warning);
+
+        candidate.country_code = Some("US".into());
+        candidate.location_text = Some("Brazil".into());
+        let conflict = filter_job(candidate, &filter).expect("conflict retained as unknown");
+        assert_eq!(conflict.country_code, None);
+        assert!(conflict.location_warning);
     }
 
     #[tokio::test]
@@ -1039,7 +1293,9 @@ mod tests {
         };
         assert_eq!(
             fetch_greenhouse("acme", &transport).await,
-            Err(CollectorError::RateLimited)
+            Err(CollectorError::RateLimited {
+                retry_after_seconds: 31
+            })
         );
     }
 
@@ -1088,23 +1344,27 @@ mod tests {
     #[tokio::test]
     async fn lever_stops_at_twenty_full_pages_and_marks_the_result_partial() {
         let server = MockServer::start().await;
-        let full_page = (0..100)
-            .map(|index| {
-                serde_json::json!({
-                    "id": format!("20000000-0000-0000-0000-{index:012}"),
-                    "text": "Software Engineer",
-                    "hostedUrl": format!("https://jobs.lever.co/acme/20000000-0000-0000-0000-{index:012}")
+        for page in 0..20 {
+            let full_page = (0..100)
+                .map(|index| {
+                    let id = page * 100 + index;
+                    serde_json::json!({
+                        "id": format!("20000000-0000-0000-0000-{id:012}"),
+                        "text": "Software Engineer",
+                        "hostedUrl": format!("https://jobs.lever.co/acme/20000000-0000-0000-0000-{id:012}")
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
-        Mock::given(method("GET"))
-            .and(path("/v0/postings/acme"))
-            .and(query_param("mode", "json"))
-            .and(query_param("limit", "100"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(full_page))
-            .expect(20)
-            .mount(&server)
-            .await;
+                .collect::<Vec<_>>();
+            Mock::given(method("GET"))
+                .and(path("/v0/postings/acme"))
+                .and(query_param("mode", "json"))
+                .and(query_param("skip", (page * 100).to_string()))
+                .and(query_param("limit", "100"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(full_page))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
         let transport = MockServerTransport {
             client: reqwest::Client::new(),
             endpoint: server.uri(),

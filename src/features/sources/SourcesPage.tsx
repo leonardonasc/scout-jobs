@@ -11,11 +11,15 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { SeniorityCheckboxes } from "@/features/jobs/SeniorityCheckboxes";
+import { SENIORITY_OPTIONS } from "@/features/jobs/seniorities";
 import {
   activateSource as activateSourceCommand,
   addJobSource,
   collectSource as collectSourceCommand,
+  deactivateSource,
   getIpcErrorMessage,
+  getSourceFilters,
   type JobSource,
   listScanHistory,
   listSources,
@@ -44,8 +48,8 @@ export function SourcesPage() {
   const [adapter, setAdapter] = useState("greenhouse");
   const [boardUrl, setBoardUrl] = useState("");
   const [roles, setRoles] = useState("");
-  const [seniorities, setSeniorities] = useState(
-    "internship, junior, mid, senior, lead, unknown",
+  const [seniorities, setSeniorities] = useState<string[]>(
+    SENIORITY_OPTIONS.map((item) => item.value),
   );
   const [region, setRegion] = useState("");
   const [remoteBrazil, setRemoteBrazil] = useState(false);
@@ -53,6 +57,13 @@ export function SourcesPage() {
   const [previews, setPreviews] = useState<Record<string, ValidationPreview>>(
     {},
   );
+  const [editingSourceId, setEditingSourceId] = useState<string | null>(null);
+  const [editRoles, setEditRoles] = useState("");
+  const [editSeniorities, setEditSeniorities] = useState<string[]>([]);
+  const [editRegion, setEditRegion] = useState("");
+  const [editRemoteBrazil, setEditRemoteBrazil] = useState(false);
+  const [editLoadError, setEditLoadError] = useState<string | null>(null);
+  const [listenerError, setListenerError] = useState(false);
 
   const sources = useQuery({
     queryKey: ["sources"],
@@ -76,17 +87,16 @@ export function SourcesPage() {
 
   const addSource = useMutation({
     networkMode: "always",
-    mutationFn: async () => {
-      const source = await addJobSource(name, adapter, boardUrl);
-      await saveSourceFilters(
-        source.publicId,
+    mutationFn: () =>
+      addJobSource(
+        name,
+        adapter,
+        boardUrl,
         splitValues(roles),
-        splitValues(seniorities),
+        seniorities,
         region,
         remoteBrazil,
-      );
-      return source;
-    },
+      ),
     onSuccess: async () => {
       setName("");
       setBoardUrl("");
@@ -124,16 +134,59 @@ export function SourcesPage() {
     },
     onError: invalidateSourceQueries,
   });
+  const saveEditedFilters = useMutation({
+    networkMode: "always",
+    mutationFn: () =>
+      editingSourceId
+        ? saveSourceFilters(
+            editingSourceId,
+            splitValues(editRoles),
+            editSeniorities,
+            editRegion,
+            editRemoteBrazil,
+          )
+        : Promise.resolve(),
+    onSuccess: async () => {
+      setEditingSourceId(null);
+      await invalidateSourceQueries();
+    },
+  });
+  const deactivate = useMutation({
+    networkMode: "always",
+    mutationFn: deactivateSource,
+    onSuccess: invalidateSourceQueries,
+  });
+
+  async function startEditing(source: JobSource) {
+    setEditLoadError(null);
+    try {
+      const filters = await getSourceFilters(source.publicId);
+      setEditingSourceId(source.publicId);
+      setEditRoles(filters.desiredRoles.join(", "));
+      setEditSeniorities(filters.seniorities);
+      setEditRegion(filters.region);
+      setEditRemoteBrazil(filters.remoteBrazil);
+    } catch (error) {
+      setEditLoadError(getIpcErrorMessage(error));
+    }
+  }
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let disposed = false;
     void listen("scan:updated", () => {
       void invalidateSourceQueries();
       void queryClient.invalidateQueries({ queryKey: ["jobs"] });
-    }).then((stop) => {
-      unlisten = stop;
-    });
-    return () => unlisten?.();
+    })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => setListenerError(true));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, [queryClient, invalidateSourceQueries]);
 
   function saveDraft(event: FormEvent<HTMLFormElement>) {
@@ -167,6 +220,12 @@ export function SourcesPage() {
           Atualizar
         </Button>
       </div>
+      {listenerError && (
+        <p className="query-error" role="status">
+          Atualizações automáticas indisponíveis; atualize os históricos
+          manualmente.
+        </p>
+      )}
 
       <section className="diagnostic-card source-form-card">
         <div className="card-heading">
@@ -230,15 +289,14 @@ export function SourcesPage() {
               autoComplete="off"
             />
           </label>
-          <label>
-            Senioridades (junior, mid, senior, lead, internship, unknown)
-            <input
-              value={seniorities}
-              onChange={(event) => setSeniorities(event.target.value)}
-              maxLength={256}
-              autoComplete="off"
+          <div className="source-seniority-filter">
+            <span>Senioridades para coleta</span>
+            <SeniorityCheckboxes
+              selected={seniorities}
+              onChange={setSeniorities}
             />
-          </label>
+            <small>Nenhuma seleção inclui todas as senioridades.</small>
+          </div>
           <label>
             Região para vagas presenciais/híbridas
             <input
@@ -346,6 +404,13 @@ export function SourcesPage() {
                 </label>
               )}
               <div className="source-actions">
+                <Button
+                  className="secondary-button"
+                  onClick={() => void startEditing(source)}
+                  type="button"
+                >
+                  Editar filtros
+                </Button>
                 {source.status !== "active" && (
                   <Button
                     className="secondary-button"
@@ -379,6 +444,16 @@ export function SourcesPage() {
                     {collecting ? "Coletando…" : "Coletar agora"}
                   </Button>
                 )}
+                {source.status === "active" && (
+                  <Button
+                    className="secondary-button"
+                    disabled={deactivate.isPending}
+                    onClick={() => deactivate.mutate(source.publicId)}
+                    type="button"
+                  >
+                    Desativar fonte
+                  </Button>
+                )}
                 {source.lastAttemptAt !== null && (
                   <span className="source-last-attempt">
                     Última tentativa: {timestamp(source.lastAttemptAt)}
@@ -390,6 +465,71 @@ export function SourcesPage() {
                   </span>
                 )}
               </div>
+              {editingSourceId === source.publicId && (
+                <form
+                  className="source-edit-filters"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    saveEditedFilters.mutate();
+                  }}
+                >
+                  <label>
+                    Cargos e aliases
+                    <input
+                      value={editRoles}
+                      onChange={(event) => setEditRoles(event.target.value)}
+                      maxLength={800}
+                      required
+                    />
+                  </label>
+                  <SeniorityCheckboxes
+                    selected={editSeniorities}
+                    onChange={setEditSeniorities}
+                  />
+                  <label>
+                    Região
+                    <input
+                      value={editRegion}
+                      onChange={(event) => setEditRegion(event.target.value)}
+                      maxLength={100}
+                    />
+                  </label>
+                  <label className="source-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={editRemoteBrazil}
+                      onChange={(event) =>
+                        setEditRemoteBrazil(event.target.checked)
+                      }
+                    />
+                    Incluir vagas explicitamente remotas no Brasil
+                  </label>
+                  <Button
+                    className="secondary-button"
+                    disabled={saveEditedFilters.isPending}
+                    type="submit"
+                  >
+                    Salvar filtros e revalidar
+                  </Button>
+                  <Button
+                    className="secondary-button"
+                    onClick={() => setEditingSourceId(null)}
+                    type="button"
+                  >
+                    Cancelar
+                  </Button>
+                  {saveEditedFilters.isError && (
+                    <p role="alert" className="query-error">
+                      {getIpcErrorMessage(saveEditedFilters.error)}
+                    </p>
+                  )}
+                </form>
+              )}
+              {editLoadError && (
+                <p role="alert" className="query-error">
+                  {editLoadError}
+                </p>
+              )}
               {preview && (
                 <div className="source-preview" role="status">
                   <strong>

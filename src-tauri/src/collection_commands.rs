@@ -62,6 +62,7 @@ pub struct JobDetail {
     pub location: Option<String>,
     pub seniority: Option<String>,
     pub workplace: Option<String>,
+    pub employment_type: Option<String>,
     pub country_code: Option<String>,
     pub first_seen_at: i64,
     pub last_seen_at: i64,
@@ -86,6 +87,7 @@ struct SourceRecord {
     adapter: String,
     status: String,
     enabled: i64,
+    next_run_at: Option<i64>,
     scope_revision: i64,
     policy_reviewed_at: Option<i64>,
     config_json: String,
@@ -107,7 +109,7 @@ pub async fn save_source_filters(
     remote_brazil: bool,
 ) -> Result<(), IpcError> {
     let desired_roles = normalize_list(desired_roles, 10, 80)?;
-    let seniorities = normalize_list(seniorities, 8, 32)?;
+    let seniorities = normalize_seniority_filters(seniorities)?;
     let region = region.trim().chars().take(100).collect::<String>();
     if desired_roles.is_empty() {
         return Err(IpcError::invalid(
@@ -124,7 +126,6 @@ pub async fn save_source_filters(
     ensure_growth_room(&state.app_data_dir, RUN_RESERVE_BYTES)
         .await
         .map_err(|_| IpcError::storage())?;
-    let _writer = state.writer.lock().await;
     let source_id: Option<i64> =
         sqlx::query_scalar("SELECT id FROM job_sources WHERE public_id = ?")
             .bind(&public_id)
@@ -132,15 +133,84 @@ pub async fn save_source_filters(
             .await
             .map_err(|_| IpcError::database())?;
     let source_id = source_id.ok_or_else(IpcError::not_found)?;
+    let _lease = SourceLease::acquire(&state, source_id)?;
+    let _writer = state.writer.lock().await;
+    let mut tx = state
+        .database
+        .begin()
+        .await
+        .map_err(|_| IpcError::database())?;
     sqlx::query("UPDATE source_configs SET config_json = ? WHERE source_id = ?")
         .bind(config.to_string())
         .bind(source_id)
-        .execute(&state.database)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| IpcError::database())?;
+    sqlx::query("UPDATE source_configs SET policy_reviewed_at = NULL WHERE source_id = ?")
+        .bind(source_id)
+        .execute(&mut *tx)
         .await
         .map_err(|_| IpcError::database())?;
     sqlx::query("UPDATE job_sources SET status = 'draft', enabled = 0, scope_revision = scope_revision + 1, updated_at = ? WHERE id = ?")
-        .bind(now_millis()).bind(source_id).execute(&state.database).await.map_err(|_| IpcError::database())?;
+        .bind(now_millis()).bind(source_id).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
+    tx.commit().await.map_err(|_| IpcError::database())?;
     Ok(())
+}
+
+fn normalize_seniority_filters(values: Vec<String>) -> Result<Vec<String>, IpcError> {
+    const ALLOWED: &[&str] = &[
+        "internship",
+        "trainee",
+        "junior",
+        "mid",
+        "senior",
+        "lead",
+        "unknown",
+    ];
+    let values = normalize_list(values, ALLOWED.len(), 32)?;
+    if values
+        .iter()
+        .any(|value| !ALLOWED.contains(&value.to_ascii_lowercase().as_str()))
+    {
+        return Err(IpcError::invalid(
+            "A lista contém uma senioridade desconhecida.",
+        ));
+    }
+    Ok(values
+        .into_iter()
+        .map(|value| value.to_ascii_lowercase())
+        .collect())
+}
+
+#[tauri::command]
+pub async fn get_source_filters(
+    state: State<'_, AppState>,
+    public_id: String,
+) -> Result<SourceFilter, IpcError> {
+    let source = load_source(&state.database, &public_id).await?;
+    source_filter(&source)
+}
+
+#[tauri::command]
+pub async fn deactivate_source(
+    state: State<'_, AppState>,
+    public_id: String,
+) -> Result<(), IpcError> {
+    let source_id = source_id_by_public_id(&state.database, &public_id).await?;
+    let _lease = SourceLease::acquire(&state, source_id)?;
+    let _writer = state.writer.lock().await;
+    let mut tx = state
+        .database
+        .begin()
+        .await
+        .map_err(|_| IpcError::database())?;
+    sqlx::query("UPDATE job_sources SET enabled = 0, status = 'paused', pause_reason = 'manual', updated_at = ? WHERE id = ?")
+        .bind(now_millis())
+        .bind(source_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| IpcError::database())?;
+    tx.commit().await.map_err(|_| IpcError::database())
 }
 
 #[tauri::command]
@@ -155,10 +225,12 @@ pub async fn validate_source(
             "Confirme que você tem autorização e revisou as condições de acesso deste board.",
         ));
     }
+    let source_id = source_id_by_public_id(&state.database, &public_id).await?;
+    let _lease = SourceLease::acquire(&state, source_id)?;
     let source = load_source(&state.database, &public_id).await?;
     let (adapter, board_slug) = source_identity(&source)?;
     let filter = source_filter(&source)?;
-    let _lease = SourceLease::acquire(&state, source.id)?;
+    ensure_cooldown_elapsed(&source)?;
     let _domain_permit = state
         .public_boards_domain
         .acquire()
@@ -235,6 +307,9 @@ pub async fn activate_source(
     state: State<'_, AppState>,
     public_id: String,
 ) -> Result<(), IpcError> {
+    let source_id = source_id_by_public_id(&state.database, &public_id).await?;
+    let _lease = SourceLease::acquire(&state, source_id)?;
+    let _writer = state.writer.lock().await;
     let source = load_source(&state.database, &public_id).await?;
     if source.status != "ready" || source.policy_reviewed_at.is_none() {
         return Err(IpcError::invalid(
@@ -244,7 +319,6 @@ pub async fn activate_source(
     ensure_growth_room(&state.app_data_dir, RUN_RESERVE_BYTES)
         .await
         .map_err(|_| IpcError::storage())?;
-    let _writer = state.writer.lock().await;
     sqlx::query(
         "UPDATE job_sources SET status = 'active', enabled = 1, updated_at = ? WHERE id = ?",
     )
@@ -262,15 +336,17 @@ pub async fn collect_source(
     state: State<'_, AppState>,
     public_id: String,
 ) -> Result<CollectionSummary, IpcError> {
+    let source_id = source_id_by_public_id(&state.database, &public_id).await?;
+    let _lease = SourceLease::acquire(&state, source_id)?;
     let source = load_source(&state.database, &public_id).await?;
     let (adapter, board_slug) = source_identity(&source)?;
+    ensure_cooldown_elapsed(&source)?;
     if source.status != "active" || source.enabled != 1 || source.policy_reviewed_at.is_none() {
         return Err(IpcError::invalid(
             "A fonte precisa estar validada e ativada antes da coleta manual.",
         ));
     }
     let filter = source_filter(&source)?;
-    let _lease = SourceLease::acquire(&state, source.id)?;
     let _domain_permit = state
         .public_boards_domain
         .acquire()
@@ -288,9 +364,8 @@ pub async fn collect_source(
             return Err(IpcError::collector(&error));
         }
     };
-    let estimated_growth = (collection.jobs.len() as u64)
-        .saturating_mul(96 * 1024)
-        .saturating_add(RUN_RESERVE_BYTES);
+    let estimated_growth =
+        estimate_collection_growth(&collection).saturating_add(RUN_RESERVE_BYTES);
     if ensure_growth_room(&state.app_data_dir, estimated_growth)
         .await
         .is_err()
@@ -343,8 +418,8 @@ pub async fn list_scan_history(
 
 #[tauri::command]
 pub async fn get_job(state: State<'_, AppState>, public_id: String) -> Result<JobDetail, IpcError> {
-    let row = sqlx::query_as::<_, (i64, String, Option<String>, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i64, i64, Option<i64>)>(
-        "SELECT j.id, j.public_id, c.name, j.title, j.description_plain, j.location_text, j.seniority, j.workplace, j.country_code, j.first_seen_at, j.last_seen_at, j.published_at FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.public_id = ?",
+    let row = sqlx::query_as::<_, (i64, String, Option<String>, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i64, i64, Option<i64>)>(
+        "SELECT j.id, j.public_id, c.name, j.title, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.last_seen_at, j.published_at FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.public_id = ?",
     ).bind(&public_id).fetch_optional(&state.database).await.map_err(|_| IpcError::database())?.ok_or_else(IpcError::not_found)?;
     let origins = sqlx::query_as::<_, (String, String, i64, i64)>(
         "SELECT s.name, e.original_url, e.first_seen_at, e.last_seen_at FROM job_source_entries e JOIN job_sources s ON s.id = e.source_id WHERE e.job_id = ? ORDER BY e.first_seen_at",
@@ -357,10 +432,11 @@ pub async fn get_job(state: State<'_, AppState>, public_id: String) -> Result<Jo
         location: row.5,
         seniority: row.6,
         workplace: row.7,
-        country_code: row.8,
-        first_seen_at: row.9,
-        last_seen_at: row.10,
-        published_at: row.11,
+        employment_type: row.8,
+        country_code: row.9,
+        first_seen_at: row.10,
+        last_seen_at: row.11,
+        published_at: row.12,
         sources: origins
             .into_iter()
             .map(|r| JobOrigin {
@@ -440,8 +516,17 @@ impl Drop for SourceLease<'_> {
 
 async fn load_source(pool: &SqlitePool, public_id: &str) -> Result<SourceRecord, IpcError> {
     sqlx::query_as::<_, SourceRecord>(
-        "SELECT s.id, s.public_id, s.url, s.adapter, s.status, s.enabled, s.scope_revision, c.policy_reviewed_at, c.config_json FROM job_sources s JOIN source_configs c ON c.source_id = s.id WHERE s.public_id = ?",
+        "SELECT s.id, s.public_id, s.url, s.adapter, s.status, s.enabled, s.next_run_at, s.scope_revision, c.policy_reviewed_at, c.config_json FROM job_sources s JOIN source_configs c ON c.source_id = s.id WHERE s.public_id = ?",
     ).bind(public_id).fetch_optional(pool).await.map_err(|_| IpcError::database())?.ok_or_else(IpcError::not_found)
+}
+
+async fn source_id_by_public_id(pool: &SqlitePool, public_id: &str) -> Result<i64, IpcError> {
+    sqlx::query_scalar("SELECT id FROM job_sources WHERE public_id = ?")
+        .bind(public_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|_| IpcError::database())?
+        .ok_or_else(IpcError::not_found)
 }
 
 fn source_filter(source: &SourceRecord) -> Result<SourceFilter, IpcError> {
@@ -465,8 +550,15 @@ pub(crate) fn canonical_board_url(
         .path_segments()
         .ok_or("URL do board inválida.")?
         .collect::<Vec<_>>();
+    let segments = segments
+        .into_iter()
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>();
     let (source_adapter, allowed_hosts): (SourceAdapter, &[&str]) = match adapter {
-        "greenhouse" => (SourceAdapter::Greenhouse, &["boards.greenhouse.io"]),
+        "greenhouse" => (
+            SourceAdapter::Greenhouse,
+            &["boards.greenhouse.io", "job-boards.greenhouse.io"],
+        ),
         "lever" => (
             SourceAdapter::Lever {
                 eu: url.host_str() == Some("jobs.eu.lever.co"),
@@ -496,11 +588,47 @@ pub(crate) fn canonical_board_url(
         return Err("Use a URL HTTPS raiz do board público compatível com o adapter.");
     }
     let host = url.host_str().ok_or("URL do board inválida.")?;
+    let host = if adapter == "greenhouse" {
+        "boards.greenhouse.io"
+    } else {
+        host
+    };
     Ok((
         source_adapter,
         token.to_owned(),
         format!("https://{host}/{token}"),
     ))
+}
+
+#[cfg(test)]
+mod board_url_tests {
+    use super::*;
+
+    #[test]
+    fn board_urls_accept_current_aliases_and_trailing_slashes() {
+        let (adapter, slug, canonical) =
+            canonical_board_url("greenhouse", "https://job-boards.greenhouse.io/vtex/")
+                .expect("Greenhouse current host");
+        assert_eq!(adapter, SourceAdapter::Greenhouse);
+        assert_eq!(slug, "vtex");
+        assert_eq!(canonical, "https://boards.greenhouse.io/vtex");
+
+        let (adapter, slug, canonical) =
+            canonical_board_url("lever", "https://jobs.eu.lever.co/example/")
+                .expect("Lever EU host");
+        assert_eq!(adapter, SourceAdapter::Lever { eu: true });
+        assert_eq!(slug, "example");
+        assert_eq!(canonical, "https://jobs.eu.lever.co/example");
+    }
+
+    #[test]
+    fn board_urls_still_reject_untrusted_hosts_and_non_root_paths() {
+        assert!(canonical_board_url("greenhouse", "https://evil.example/vtex").is_err());
+        assert!(
+            canonical_board_url("greenhouse", "https://boards.greenhouse.io/vtex/jobs").is_err()
+        );
+        assert!(canonical_board_url("lever", "http://jobs.eu.lever.co/example").is_err());
+    }
 }
 
 fn source_identity(source: &SourceRecord) -> Result<(SourceAdapter, String), IpcError> {
@@ -513,13 +641,12 @@ async fn fetch_with_timeout(
     adapter: SourceAdapter,
     board_slug: &str,
 ) -> Result<CollectionResult, crate::collectors::CollectorError> {
-    let client = SafeHttpClient::for_api_host(adapter.api_host())
-        .await
-        .map_err(crate::http_client::map_http_error)?;
-    match tokio::time::timeout(
-        COLLECTION_TIMEOUT,
-        fetch_public_source(adapter, board_slug, &client),
-    )
+    match tokio::time::timeout(COLLECTION_TIMEOUT, async {
+        let client = SafeHttpClient::for_api_host(adapter.api_host())
+            .await
+            .map_err(crate::http_client::map_http_error)?;
+        fetch_public_source(adapter, board_slug, &client).await
+    })
     .await
     {
         Ok(result) => result,
@@ -567,6 +694,30 @@ async fn begin_scan(
     })
 }
 
+fn ensure_cooldown_elapsed(source: &SourceRecord) -> Result<(), IpcError> {
+    if source.next_run_at.is_some_and(|at| at > now_millis()) {
+        return Err(IpcError {
+            code: "source_cooldown",
+            message: "A fonte pediu uma pausa antes de novas tentativas.",
+            retryable: true,
+        });
+    }
+    Ok(())
+}
+
+fn estimate_collection_growth(collection: &CollectionResult) -> u64 {
+    collection.jobs.iter().fold(0_u64, |total, job| {
+        let bytes = job.external_id.len()
+            + job.title.len()
+            + job.original_url.len()
+            + job.description_plain.as_ref().map_or(0, String::len)
+            + job.location_text.as_ref().map_or(0, String::len)
+            + job.country_code.as_ref().map_or(0, String::len)
+            + job.employment_type.as_ref().map_or(0, String::len);
+        total.saturating_add((bytes as u64).saturating_mul(2).saturating_add(1024))
+    })
+}
+
 struct ScanOutcome<'a> {
     state: &'a str,
     complete: bool,
@@ -595,8 +746,8 @@ async fn finish_scan(
     .execute(&mut *tx)
     .await
     .map_err(|_| IpcError::database())?;
-    sqlx::query("UPDATE job_sources SET last_success_at = ?, consecutive_failures = 0, status = CASE WHEN ? = 1 AND ? = 1 THEN 'ready' ELSE status END, enabled = CASE WHEN ? = 1 AND ? = 1 THEN 0 ELSE enabled END, pause_reason = NULL, updated_at = ? WHERE id = ?")
-        .bind(now).bind(i64::from(outcome.validation)).bind(i64::from(outcome.complete)).bind(i64::from(outcome.validation)).bind(i64::from(outcome.complete)).bind(now).bind(source.id).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
+    sqlx::query("UPDATE job_sources SET last_success_at = CASE WHEN ? = 1 THEN ? ELSE last_success_at END, next_run_at = NULL, consecutive_failures = 0, status = CASE WHEN ? = 1 AND ? = 1 THEN 'ready' ELSE status END, enabled = CASE WHEN ? = 1 AND ? = 1 THEN 0 ELSE enabled END, pause_reason = NULL, updated_at = ? WHERE id = ?")
+        .bind(i64::from(outcome.complete)).bind(now).bind(i64::from(outcome.validation)).bind(i64::from(outcome.complete)).bind(i64::from(outcome.validation)).bind(i64::from(outcome.complete)).bind(now).bind(source.id).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
     tx.commit().await.map_err(|_| IpcError::database())
 }
 
@@ -612,8 +763,20 @@ async fn fail_scan(
     sqlx::query("UPDATE scan_source_runs SET state = 'failed', finished_at = ?, counts_json = '{}' WHERE id = ?").bind(now).bind(run.source_run_id).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
     sqlx::query("UPDATE scan_runs SET state = 'failed', finished_at = ?, aggregate_counts_json = '{}' WHERE id = ?").bind(now).bind(run.id).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
     sqlx::query("INSERT INTO scan_errors (source_run_id, code, sanitized_message, occurred_at) VALUES (?, ?, ?, ?)").bind(run.source_run_id).bind(code).bind(message).bind(now).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
-    sqlx::query("UPDATE job_sources SET consecutive_failures = consecutive_failures + 1, status = CASE WHEN ? = 'access_denied' THEN 'error' ELSE status END, enabled = CASE WHEN ? = 'access_denied' THEN 0 ELSE enabled END, pause_reason = CASE WHEN ? = 'access_denied' THEN ? ELSE pause_reason END, updated_at = ? WHERE id = ?")
-        .bind(code).bind(code).bind(code).bind(message).bind(now).bind(source.id).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
+    let cooldown = match error {
+        crate::collectors::CollectorError::RateLimited {
+            retry_after_seconds,
+        } => Some(
+            now.saturating_add(
+                retry_after_seconds
+                    .saturating_mul(1000)
+                    .min(i64::MAX as u64) as i64,
+            ),
+        ),
+        _ => None,
+    };
+    sqlx::query("UPDATE job_sources SET next_run_at = COALESCE(?, next_run_at), consecutive_failures = consecutive_failures + 1, status = CASE WHEN ? = 'access_denied' THEN 'error' ELSE status END, enabled = CASE WHEN ? = 'access_denied' THEN 0 ELSE enabled END, pause_reason = CASE WHEN ? = 'access_denied' THEN ? ELSE pause_reason END, updated_at = ? WHERE id = ?")
+        .bind(cooldown).bind(code).bind(code).bind(code).bind(message).bind(now).bind(source.id).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
     tx.commit().await.map_err(|_| IpcError::database())
 }
 
@@ -660,7 +823,7 @@ async fn persist_scan(
     .execute(&mut *tx)
     .await
     .map_err(|_| IpcError::database())?;
-    sqlx::query("UPDATE job_sources SET last_success_at = ?, consecutive_failures = 0, updated_at = ? WHERE id = ?").bind(now).bind(now).bind(source.id).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
+    sqlx::query("UPDATE job_sources SET last_success_at = CASE WHEN ? = 1 THEN ? ELSE last_success_at END, next_run_at = NULL, consecutive_failures = 0, updated_at = ? WHERE id = ?").bind(i64::from(collection.complete)).bind(now).bind(now).bind(source.id).execute(&mut *tx).await.map_err(|_| IpcError::database())?;
     tx.commit().await.map_err(|_| IpcError::database())?;
     Ok(counts)
 }
@@ -711,7 +874,7 @@ fn safe_error(error: &crate::collectors::CollectorError) -> (&'static str, &'sta
             "network_failure",
             "A conexão falhou ou excedeu o tempo limite.",
         ),
-        E::RateLimited => (
+        E::RateLimited { .. } => (
             "rate_limited",
             "A fonte limitou as requisições; tente mais tarde.",
         ),
@@ -798,7 +961,7 @@ impl IpcError {
             retryable: matches!(
                 error,
                 crate::collectors::CollectorError::NetworkFailure
-                    | crate::collectors::CollectorError::RateLimited
+                    | crate::collectors::CollectorError::RateLimited { .. }
                     | crate::collectors::CollectorError::RemoteFailure
             ),
         }

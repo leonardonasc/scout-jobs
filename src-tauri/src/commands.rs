@@ -1,4 +1,5 @@
 use serde::Serialize;
+use sqlx::{QueryBuilder, Sqlite};
 use tauri::State;
 
 use crate::app_state::AppState;
@@ -46,6 +47,8 @@ pub struct JobListItem {
     pub location: Option<String>,
     pub seniority: Option<String>,
     pub workplace: Option<String>,
+    pub employment_type: Option<String>,
+    pub country_code: Option<String>,
     pub first_seen_at: i64,
     pub published_at: Option<i64>,
     pub source_names: String,
@@ -102,11 +105,16 @@ pub async fn list_sources(state: State<'_, AppState>) -> Result<Vec<JobSource>, 
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Flat IPC arguments keep the existing frontend invoke contract.
 pub async fn add_job_source(
     state: State<'_, AppState>,
     name: String,
     adapter: String,
     board_url: String,
+    desired_roles: Vec<String>,
+    seniorities: Vec<String>,
+    region: String,
+    remote_brazil: bool,
 ) -> Result<JobSource, IpcError> {
     let name = name.trim();
     let adapter = adapter.trim().to_ascii_lowercase();
@@ -116,6 +124,44 @@ pub async fn add_job_source(
     let (_, _, board_url) =
         crate::collection_commands::canonical_board_url(&adapter, board_url.trim())
             .map_err(invalid_input)?;
+    const ALLOWED_SENIORITIES: &[&str] = &[
+        "internship",
+        "trainee",
+        "junior",
+        "mid",
+        "senior",
+        "lead",
+        "unknown",
+    ];
+    let desired_roles = desired_roles
+        .into_iter()
+        .map(|role| role.trim().chars().take(80).collect::<String>())
+        .filter(|role| !role.is_empty())
+        .collect::<Vec<_>>();
+    let seniorities = seniorities
+        .into_iter()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
+    if desired_roles.is_empty()
+        || desired_roles.len() > 10
+        || seniorities.len() > ALLOWED_SENIORITIES.len()
+        || seniorities
+            .iter()
+            .any(|value| !ALLOWED_SENIORITIES.contains(&value.as_str()))
+        || region.chars().count() > 100
+    {
+        return Err(invalid_input(
+            "Revise os cargos, senioridades e região dos filtros.",
+        ));
+    }
+    let source_filter = crate::collectors::SourceFilter {
+        desired_roles,
+        seniorities,
+        region: region.trim().to_owned(),
+        remote_brazil,
+    };
+    let config_json = serde_json::json!({"filters": source_filter}).to_string();
 
     crate::bootstrap::ensure_growth_room(&state.app_data_dir, 64 * 1024)
         .await
@@ -127,6 +173,19 @@ pub async fn add_job_source(
 
     let _writer = state.writer.lock().await;
     let mut transaction = state.database.begin().await.map_err(|_| database_error())?;
+    let already_registered: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM job_sources WHERE adapter = ? AND url = ?)",
+    )
+    .bind(&adapter)
+    .bind(&board_url)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(|_| database_error())?;
+    if already_registered {
+        return Err(invalid_input(
+            "Este board já está cadastrado para esse adapter.",
+        ));
+    }
     let inserted = sqlx::query(
         "INSERT INTO job_sources (name, url, adapter, status, created_at, updated_at) VALUES (?, ?, ?, 'draft', ?, ?)",
     )
@@ -139,9 +198,10 @@ pub async fn add_job_source(
     .await
     .map_err(|_| database_error())?;
     sqlx::query(
-        "INSERT INTO source_configs (source_id, schema_version, config_json) VALUES (?, 1, '{}')",
+        "INSERT INTO source_configs (source_id, schema_version, config_json) VALUES (?, 1, ?)",
     )
     .bind(inserted.last_insert_rowid())
+    .bind(config_json)
     .execute(&mut *transaction)
     .await
     .map_err(|_| database_error())?;
@@ -169,7 +229,7 @@ pub async fn list_jobs(
     state: State<'_, AppState>,
     query: Option<String>,
     offset: Option<i64>,
-    seniority: Option<String>,
+    seniorities: Vec<String>,
     workplace: Option<String>,
     location: Option<String>,
 ) -> Result<Vec<JobListItem>, IpcError> {
@@ -181,10 +241,7 @@ pub async fn list_jobs(
         .collect::<String>()
         .to_lowercase();
     let offset = offset.unwrap_or(0).clamp(0, i64::MAX - 100);
-    let seniority = normalize_job_filter(
-        seniority,
-        &["internship", "junior", "mid", "senior", "lead", "unknown"],
-    )?;
+    let seniorities = normalize_seniority_filters(seniorities)?;
     let workplace = normalize_job_filter(workplace, &["remote", "hybrid", "onsite", "unknown"])?;
     let location = location
         .unwrap_or_default()
@@ -193,23 +250,60 @@ pub async fn list_jobs(
         .take(100)
         .collect::<String>()
         .to_lowercase();
-    let rows = sqlx::query_as::<_, (String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i64, Option<i64>, String, String)>(
-        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.first_seen_at, j.published_at, COALESCE(group_concat(DISTINCT s.name), ''), COALESCE(group_concat(DISTINCT e.original_url), '') FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id WHERE (? = '' OR instr(lower(j.title || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(j.description_plain, '')), ?) > 0) AND (? IS NULL OR (? = 'unknown' AND j.seniority IS NULL) OR j.seniority = ?) AND (? IS NULL OR (? = 'unknown' AND j.workplace IS NULL) OR j.workplace = ?) AND (? = '' OR instr(lower(COALESCE(j.location_text, '')), ?) > 0) GROUP BY j.id ORDER BY j.first_seen_at DESC, j.id DESC LIMIT 50 OFFSET ?",
-    )
-    .bind(&query)
-    .bind(&query)
-    .bind(&seniority)
-    .bind(&seniority)
-    .bind(&seniority)
-    .bind(&workplace)
-    .bind(&workplace)
-    .bind(&workplace)
-    .bind(&location)
-    .bind(&location)
-    .bind(offset)
-    .fetch_all(&state.database)
-    .await
-    .map_err(|_| database_error())?;
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(group_concat(DISTINCT s.name), ''), COALESCE(group_concat(DISTINCT e.original_url), '') FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id WHERE (",
+    );
+    builder
+        .push_bind(&query)
+        .push(" = '' OR instr(lower(j.title || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(j.description_plain, '')), ")
+        .push_bind(&query)
+        .push(") > 0)");
+    builder.push(" AND (");
+    if seniorities.is_empty() {
+        builder.push("1 = 1");
+    } else {
+        builder.push("COALESCE(j.seniority, 'unknown') IN (");
+        let mut separated = builder.separated(", ");
+        for value in &seniorities {
+            separated.push_bind(value);
+        }
+        separated.push_unseparated(")");
+    }
+    builder
+        .push(") AND (")
+        .push_bind(&workplace)
+        .push(" IS NULL OR (")
+        .push_bind(&workplace)
+        .push(" = 'unknown' AND j.workplace IS NULL) OR j.workplace = ")
+        .push_bind(&workplace)
+        .push(")");
+    builder
+        .push(" AND (")
+        .push_bind(&location)
+        .push(" = '' OR instr(lower(COALESCE(j.location_text, '')), ")
+        .push_bind(&location)
+        .push(") > 0)");
+    builder.push(" GROUP BY j.id ORDER BY j.first_seen_at DESC, j.id DESC LIMIT 50 OFFSET ");
+    builder.push_bind(offset);
+    let rows = builder
+        .build_query_as::<(
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            i64,
+            Option<i64>,
+            String,
+            String,
+        )>()
+        .fetch_all(&state.database)
+        .await
+        .map_err(|_| database_error())?;
 
     Ok(rows
         .into_iter()
@@ -221,12 +315,43 @@ pub async fn list_jobs(
             location: row.4,
             seniority: row.5,
             workplace: row.6,
-            first_seen_at: row.7,
-            published_at: row.8,
-            source_names: row.9,
-            source_urls: row.10,
+            employment_type: row.7,
+            country_code: row.8,
+            first_seen_at: row.9,
+            published_at: row.10,
+            source_names: row.11,
+            source_urls: row.12,
         })
         .collect())
+}
+
+fn normalize_seniority_filters(values: Vec<String>) -> Result<Vec<String>, IpcError> {
+    const ALLOWED: &[&str] = &[
+        "internship",
+        "trainee",
+        "junior",
+        "mid",
+        "senior",
+        "lead",
+        "unknown",
+    ];
+    if values.len() > ALLOWED.len() {
+        return Err(invalid_input("Filtro de senioridade inválido."));
+    }
+    let mut normalized = Vec::new();
+    for value in values {
+        let value = value.trim().to_ascii_lowercase();
+        if value.is_empty() {
+            continue;
+        }
+        if !ALLOWED.contains(&value.as_str()) {
+            return Err(invalid_input("Filtro de senioridade inválido."));
+        }
+        if !normalized.contains(&value) {
+            normalized.push(value);
+        }
+    }
+    Ok(normalized)
 }
 
 fn normalize_job_filter(

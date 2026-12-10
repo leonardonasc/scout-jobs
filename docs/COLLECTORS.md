@@ -6,6 +6,15 @@ Prioridade: adapter conhecido/API pública documentada e permitida -> RSS/Atom -
 ## Catálogo inicial a verificar
 Greenhouse Job Board API, Lever Postings API e Ashby public job board API são primeiros candidatos; testar boards concretos e documentação. Páginas de carreiras com JobPosting; Remotar, TechTrampos, Sólides, GeekHunter, Get on Board, Remotive, Remote OK, Himalayas, Jobicy: verificar acesso permitido, limites, localização e disponibilidade antes de ativar. Gupy: integração autorizada ou manual; LinkedIn manual inicialmente. Não prometer integração só por URL. Priorizar Brasil e empresas locais. Descoberta diária via links de carreiras e plataformas autorizadas ou catálogo público; sugestões revisáveis, sem crawlear web indiscriminadamente ou usar buscador pago. Fontes exatas serão escolhidas/testadas na implementação.
 
+## Mapeamento conservador dos adapters da Fase 2
+
+- O board Greenhouse atual pode usar `job-boards.greenhouse.io`; ele é normalizado para a identidade canônica `boards.greenhouse.io`. `updated_at` não é tratado como data de publicação.
+- Lever guarda `createdAt`, compromisso, modalidade, país e locais estruturados quando presentes. Ashby guarda `publishedAt`, tipo de emprego, modalidade, endereço e locais secundários. A ausência desses campos permanece desconhecida.
+- As respostas públicas desses feeds não confirmam o nome da empresa. O Scout mantém a empresa desconhecida; o slug do board e o título não são usados como substitutos.
+- A conversão de HTML usa parser HTML e remove nós de script, estilo, template e noscript; conteúdo puro permanece texto, com parágrafos preservados.
+- Identificadores repetidos ou limites agregados de bytes encerram a coleta como parcial. Respostas 429 guardam `Retry-After` como `next_run_at`, impedindo retry manual antes do prazo.
+- Senioridades selecionadas na configuração da fonte são combinadas por OR; os demais filtros de coleta continuam combinados por AND. Lista vazia significa todas as senioridades. O filtro de visualização da tela Vagas é independente e usa a mesma semântica.
+
 ## Configuração
 Nome, URL, método, intervalo (60min padrão), escopo/filtros, política exaustiva, headers permitidos sem segredos, paginação, selectors/JSON paths, limites e estado. Detectar por hostname/path, metadados/feed, JSON-LD e amostra; preview e teste antes de ativar. HTML: item selector, title/company/link/detail/next selectors; API: array path, mapping e paginação; validar schema, URLs e tamanhos. Exportar JSON versionado com campos permitidos; importar somente após revisão; sem credenciais, scripts ou permissões implícitas.
 

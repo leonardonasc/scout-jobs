@@ -15,7 +15,7 @@ pub struct ScanCounts {
 
 pub fn canonical_job_url(value: &str) -> Option<String> {
     let mut url = Url::parse(value).ok()?;
-    if !matches!(url.scheme(), "https" | "http")
+    if url.scheme() != "https"
         || url.host_str().is_none()
         || url.username() != ""
         || url.password().is_some()
@@ -30,17 +30,28 @@ pub fn canonical_job_url(value: &str) -> Option<String> {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>();
     let reliable_shape = match host.as_str() {
-        "boards.greenhouse.io" => {
+        "boards.greenhouse.io" | "job-boards.greenhouse.io" => {
             segments.len() >= 3
                 && segments[1] == "jobs"
                 && segments[2].bytes().all(|b| b.is_ascii_digit())
         }
-        "jobs.lever.co" => segments.len() >= 2 && segments[1].len() >= 8,
+        "jobs.lever.co" | "jobs.eu.lever.co" => segments.len() >= 2 && segments[1].len() >= 8,
         "jobs.ashbyhq.com" => segments.len() >= 2 && segments[1].len() >= 8,
         _ => false,
     };
     if !reliable_shape {
         return None;
+    }
+    let path_without_trailing_slash = url.path().trim_end_matches('/').to_owned();
+    url.set_path(&path_without_trailing_slash);
+    match host.as_str() {
+        "job-boards.greenhouse.io" => {
+            url.set_host(Some("boards.greenhouse.io")).ok()?;
+        }
+        "jobs.eu.lever.co" => {
+            url.set_host(Some("jobs.lever.co")).ok()?;
+        }
+        _ => {}
     }
     url.set_fragment(None);
     let filtered = url
@@ -112,9 +123,10 @@ async fn upsert_job(
     timestamp: i64,
 ) -> Result<UpsertResult, sqlx::Error> {
     let job = &filtered.job;
-    let Some(canonical_url) = canonical_job_url(&job.original_url) else {
+    if !crate::collectors::is_safe_job_url(&job.original_url) {
         return Ok(UpsertResult::Ignored);
-    };
+    }
+    let canonical_url = canonical_job_url(&job.original_url);
     let content_hash = content_hash(
         &job.title,
         job.description_plain.as_deref(),
@@ -131,14 +143,16 @@ async fn upsert_job(
 
     if let Some((entry_id, job_id)) = existing {
         sqlx::query(
-            "UPDATE jobs SET title = ?, description_plain = COALESCE(?, description_plain), seniority = COALESCE(?, seniority), workplace = COALESCE(?, workplace), location_text = COALESCE(?, location_text), country_code = COALESCE(?, country_code), last_seen_at = ?, content_hash = ?, status = 'active', updated_at = ? WHERE id = ?",
+            "UPDATE jobs SET title = ?, description_plain = COALESCE(?, description_plain), seniority = COALESCE(?, seniority), workplace = COALESCE(?, workplace), employment_type = COALESCE(?, employment_type), location_text = COALESCE(?, location_text), country_code = COALESCE(?, country_code), published_at = COALESCE(?, published_at), last_seen_at = ?, content_hash = ?, status = 'active', updated_at = ? WHERE id = ?",
         )
         .bind(&job.title)
         .bind(&job.description_plain)
         .bind(&filtered.seniority)
         .bind(&filtered.workplace)
+        .bind(&job.employment_type)
         .bind(&job.location_text)
         .bind(&filtered.country_code)
+        .bind(job.published_at)
         .bind(timestamp)
         .bind(&content_hash)
         .bind(timestamp)
@@ -169,14 +183,16 @@ async fn upsert_job(
     .await?;
     let job_id = if let Some(job_id) = matching_job {
         sqlx::query(
-            "UPDATE jobs SET title = ?, description_plain = COALESCE(?, description_plain), seniority = COALESCE(?, seniority), workplace = COALESCE(?, workplace), location_text = COALESCE(?, location_text), country_code = COALESCE(?, country_code), last_seen_at = ?, content_hash = ?, status = 'active', updated_at = ? WHERE id = ?",
+            "UPDATE jobs SET title = ?, description_plain = COALESCE(?, description_plain), seniority = COALESCE(?, seniority), workplace = COALESCE(?, workplace), employment_type = COALESCE(?, employment_type), location_text = COALESCE(?, location_text), country_code = COALESCE(?, country_code), published_at = COALESCE(?, published_at), last_seen_at = ?, content_hash = ?, status = 'active', updated_at = ? WHERE id = ?",
         )
         .bind(&job.title)
         .bind(&job.description_plain)
         .bind(&filtered.seniority)
         .bind(&filtered.workplace)
+        .bind(&job.employment_type)
         .bind(&job.location_text)
         .bind(&filtered.country_code)
+        .bind(job.published_at)
         .bind(timestamp)
         .bind(&content_hash)
         .bind(timestamp)
@@ -186,14 +202,16 @@ async fn upsert_job(
         job_id
     } else {
         sqlx::query_scalar::<_, i64>(
-            "INSERT INTO jobs (title, description_plain, seniority, workplace, location_text, country_code, first_seen_at, last_seen_at, content_hash, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?) RETURNING id",
+            "INSERT INTO jobs (title, description_plain, seniority, workplace, employment_type, location_text, country_code, published_at, first_seen_at, last_seen_at, content_hash, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?) RETURNING id",
         )
         .bind(&job.title)
         .bind(&job.description_plain)
         .bind(&filtered.seniority)
         .bind(&filtered.workplace)
+        .bind(&job.employment_type)
         .bind(&job.location_text)
         .bind(&filtered.country_code)
+        .bind(job.published_at)
         .bind(timestamp)
         .bind(timestamp)
         .bind(&content_hash)
@@ -263,6 +281,11 @@ mod tests {
             original_url: url.into(),
             description_plain: Some("Rust, distributed systems".into()),
             location_text: Some("Remote, Brazil".into()),
+            country_code: Some("BR".into()),
+            workplace_type: Some("Remote".into()),
+            employment_type: None,
+            published_at: None,
+            company_name: None,
         }
     }
 
@@ -276,6 +299,14 @@ mod tests {
         );
         assert_eq!(canonical_job_url("https://example.com/acme/jobs/31"), None);
         assert_eq!(canonical_job_url("file:///tmp/job"), None);
+        assert_eq!(
+            canonical_job_url("https://job-boards.greenhouse.io/acme/jobs/31/"),
+            Some("https://boards.greenhouse.io/acme/jobs/31".into())
+        );
+        assert_eq!(
+            canonical_job_url("https://jobs.eu.lever.co/acme/10000000-0000-0000-0000-000000000031"),
+            Some("https://jobs.lever.co/acme/10000000-0000-0000-0000-000000000031".into())
+        );
     }
 
     #[tokio::test]
@@ -355,6 +386,71 @@ mod tests {
         assert_eq!(job_count, 1);
         assert_eq!(origin_count, 2, "source IDs: {greenhouse_id}, {lever_id}");
         assert_eq!(distinct_jobs, 1);
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn safe_noncanonical_posting_is_persisted_by_source_and_external_id() {
+        let pool = test_database().await;
+        let source_id = add_source(&pool, "acme").await;
+        let url = "https://job-boards.greenhouse.io/acme/jobs/role-key?gh_src=legacy";
+        assert!(crate::collectors::is_safe_job_url(url));
+        assert_eq!(canonical_job_url(url), None);
+        let result = CollectionResult {
+            jobs: vec![job(url)],
+            complete: true,
+            pages_scanned: 1,
+        };
+        let mut tx = pool.begin().await.expect("transaction");
+        let counts = persist_collection(&mut tx, source_id, 1, 9, &result, &filter(), 100)
+            .await
+            .expect("persist on source identity fallback");
+        tx.commit().await.expect("commit");
+        assert_eq!(counts.inserted, 1);
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM job_source_entries WHERE source_id = ? AND external_id = '31'",
+        )
+        .bind(source_id)
+        .fetch_one(&pool)
+        .await
+        .expect("source identity");
+        assert_eq!(rows, 1);
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn adapter_board_identity_is_unique_after_canonicalization() {
+        let pool = test_database().await;
+        add_source(&pool, "vtex").await;
+        let duplicate = sqlx::query(
+            "INSERT INTO job_sources (name, url, adapter, created_at, updated_at) VALUES ('VTEX alias', 'https://boards.greenhouse.io/vtex', 'greenhouse', 1, 1)",
+        )
+        .execute(&pool)
+        .await;
+        assert!(duplicate.is_err());
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn unsafe_posting_url_is_rejected_even_when_external_id_is_present() {
+        let pool = test_database().await;
+        let source_id = add_source(&pool, "acme").await;
+        let result = CollectionResult {
+            jobs: vec![job("https://127.0.0.1/acme/jobs/31")],
+            complete: true,
+            pages_scanned: 1,
+        };
+        let mut tx = pool.begin().await.expect("transaction");
+        let counts = persist_collection(&mut tx, source_id, 1, 9, &result, &filter(), 100)
+            .await
+            .expect("safe ignore");
+        tx.commit().await.expect("commit");
+        assert_eq!(counts.ignored, 1);
+        let jobs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM jobs")
+            .fetch_one(&pool)
+            .await
+            .expect("job count");
+        assert_eq!(jobs, 0);
         pool.close().await;
     }
 

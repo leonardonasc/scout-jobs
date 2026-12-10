@@ -23,6 +23,13 @@ export type JobSource = {
   consecutiveFailures: number;
 };
 
+export type SourceFilters = {
+  desiredRoles: string[];
+  seniorities: string[];
+  region: string;
+  remoteBrazil: boolean;
+};
+
 export type JobListItem = {
   publicId: string;
   title: string;
@@ -31,6 +38,8 @@ export type JobListItem = {
   location: string | null;
   seniority: string | null;
   workplace: string | null;
+  employmentType: string | null;
+  countryCode: string | null;
   firstSeenAt: number;
   publishedAt: number | null;
   sourceNames: string;
@@ -115,21 +124,33 @@ export function addJobSource(
   name: string,
   adapter: string,
   boardUrl: string,
+  desiredRoles: string[],
+  seniorities: string[],
+  region: string,
+  remoteBrazil: boolean,
 ): Promise<JobSource> {
-  return invoke<JobSource>("add_job_source", { name, adapter, boardUrl });
+  return invoke<JobSource>("add_job_source", {
+    name,
+    adapter,
+    boardUrl,
+    desiredRoles,
+    seniorities,
+    region,
+    remoteBrazil,
+  });
 }
 
 export function listJobs(
   query: string,
   offset: number,
-  seniority: string,
+  seniorities: string[],
   workplace: string,
   location: string,
 ): Promise<JobListItem[]> {
   return invoke<JobListItem[]>("list_jobs", {
     query,
     offset,
-    seniority: seniority || null,
+    seniorities,
     workplace: workplace || null,
     location,
   });
@@ -149,6 +170,14 @@ export function saveSourceFilters(
     region,
     remoteBrazil,
   });
+}
+
+export function getSourceFilters(publicId: string): Promise<SourceFilters> {
+  return invoke<SourceFilters>("get_source_filters", { publicId });
+}
+
+export function deactivateSource(publicId: string): Promise<void> {
+  return invoke("deactivate_source", { publicId });
 }
 
 export function validateSource(
