@@ -731,9 +731,8 @@ h1 {
   color: var(--muted);
   font-size: 10.5px;
 }
-.source-form input,
-.source-form select,
-.job-search input {
+.source-form :where(input:not([type="checkbox"]):not([type="radio"])),
+.source-form select {
   width: 100%;
   min-width: 0;
   height: 32px;
@@ -799,6 +798,14 @@ h1 {
   color: var(--muted);
 }
 .job-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
   height: 36px;
 }
 .job-filters {
@@ -818,18 +825,14 @@ h1 {
   font-size: 10px;
 }
 .job-filters select,
-.job-filters input {
+.job-filters :where(input:not([type="checkbox"]):not([type="radio"])) {
   width: 100%;
   min-width: 0;
   height: 34px;
 }
-.multi-select-popover {
-  position: relative;
-  color: var(--muted);
-  font-size: 10px;
-}
-.multi-select-popover > summary {
+.multi-select-trigger {
   display: flex;
+  width: 100%;
   min-height: 34px;
   align-items: center;
   justify-content: space-between;
@@ -841,15 +844,10 @@ h1 {
   cursor: pointer;
   list-style: none;
 }
-.multi-select-popover > summary::-webkit-details-marker {
-  display: none;
-}
 .multi-select-panel {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 5px);
-  left: 0;
-  width: min(280px, 80vw);
+  width: min(280px, calc(100vw - 24px));
+  max-height: min(360px, calc(100vh - 24px));
+  overflow: auto;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -881,8 +879,36 @@ h1 {
 }
 .seniority-options .source-checkbox-label {
   display: flex;
+  min-width: 0;
   align-items: center;
+  line-height: 1.3;
   gap: 7px;
+}
+.seniority-options .source-checkbox-label input[type="checkbox"] {
+  width: 15px;
+  min-width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.source-seniority-filter {
+  min-width: 0;
+}
+.source-seniority-filter .seniority-checkboxes {
+  min-width: 0;
+}
+.source-seniority-filter .seniority-options {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.source-seniority-filter .seniority-options label {
+  overflow-wrap: anywhere;
+}
+.multi-select-trigger:focus-visible,
+.multi-select-panel button:focus-visible,
+:where(.seniority-options input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .jobs-more {
   justify-self: center;

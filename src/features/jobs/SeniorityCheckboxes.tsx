@@ -1,3 +1,4 @@
+import { Popover } from "@base-ui/react/popover";
 import { SENIORITY_OPTIONS, toggleSeniority } from "./seniorities";
 
 type Props = {
@@ -50,13 +51,22 @@ export function SeniorityCheckboxes({
   if (!dropdown) return <div className="seniority-checkboxes">{controls}</div>;
 
   return (
-    <details className="multi-select-popover">
-      <summary aria-label={`${label}: abrir seleção múltipla`}>
+    <Popover.Root>
+      <Popover.Trigger
+        className="multi-select-trigger"
+        aria-label={`${label}: abrir seleção múltipla`}
+      >
         {selected.length === 0
           ? "Todas as senioridades"
           : `${selected.length} selecionada(s)`}
-      </summary>
-      <div className="multi-select-panel">{controls}</div>
-    </details>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="start" sideOffset={5}>
+          <Popover.Popup className="multi-select-panel">
+            {controls}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

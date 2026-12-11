@@ -9,19 +9,21 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug, thiserror::Error)]
 pub enum BootstrapError {
-    #[error("não foi possível preparar os diretórios de dados")]
+    #[error("nÃ£o foi possÃvel preparar os diretÃ³rios de dados")]
     Directory(#[from] std::io::Error),
-    #[error("não foi possível abrir o banco local")]
+    #[error("nÃ£o foi possÃvel abrir o banco local")]
     Database(#[from] sqlx::Error),
-    #[error("não foi possível aplicar as migrations locais")]
+    #[error("nÃ£o foi possÃvel aplicar as migrations locais")]
     Migration(#[from] sqlx::migrate::MigrateError),
-    #[error("diretório local do aplicativo indisponível")]
+    #[error("Migration stopped: duplicate adapter and board URLs exist; data was preserved")]
+    DuplicateBoards,
+    #[error("diretÃ³rio local do aplicativo indisponÃvel")]
     AppData(#[from] tauri::Error),
-    #[error("espaço insuficiente para proteger o banco antes da migration: {0}")]
+    #[error("espaÃ§o insuficiente para proteger o banco antes da migration: {0}")]
     InsufficientSpace(String),
-    #[error("o snapshot pré-migration não passou na verificação de integridade")]
+    #[error("o snapshot prÃ©-migration nÃ£o passou na verificaÃ§Ã£o de integridade")]
     InvalidSnapshot,
-    #[error("não foi possível concluir a verificação de espaço em disco")]
+    #[error("nÃ£o foi possÃvel concluir a verificaÃ§Ã£o de espaÃ§o em disco")]
     BlockingTask(#[from] tokio::task::JoinError),
 }
 
@@ -75,8 +77,12 @@ async fn initialize_at_with_available_space(
         .max_connections(4)
         .connect_with(options)
         .await?;
-    if existing_database && has_pending_migrations(&database).await? {
+    let migrations_pending = has_pending_migrations(&database).await?;
+    if existing_database && migrations_pending {
         backup_before_migration(&database, app_data_dir, available_space_override).await?;
+    }
+    if migrations_pending {
+        ensure_source_boards_unique(&database).await?;
     }
     MIGRATOR.run(&database).await?;
 
@@ -88,6 +94,26 @@ async fn initialize_at_with_available_space(
         collecting_sources: std::sync::Mutex::new(std::collections::HashSet::new()),
         public_boards_domain: tokio::sync::Semaphore::new(1),
     })
+}
+
+async fn ensure_source_boards_unique(database: &sqlx::SqlitePool) -> Result<(), BootstrapError> {
+    let table_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_sources')",
+    )
+    .fetch_one(database)
+    .await?;
+    if !table_exists {
+        return Ok(());
+    }
+    let duplicate_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM job_sources GROUP BY adapter, url HAVING COUNT(*) > 1)",
+    )
+    .fetch_one(database)
+    .await?;
+    if duplicate_exists {
+        return Err(BootstrapError::DuplicateBoards);
+    }
+    Ok(())
 }
 
 pub async fn ensure_growth_room(
@@ -233,7 +259,7 @@ fn check_space_budget(
     }
     if required_physical.is_none_or(|required| physical_space_available < required) {
         return Err(BootstrapError::InsufficientSpace(
-            "o espaço livre no volume é menor que o necessário para o snapshot".into(),
+            "o espaÃ§o livre no volume Ã© menor que o necessÃ¡rio para o snapshot".into(),
         ));
     }
     Ok(())
@@ -291,7 +317,7 @@ fn disk_space_available(root: &Path) -> Result<u64, BootstrapError> {
 fn disk_space_available(_root: &Path) -> Result<u64, BootstrapError> {
     // The shipped target is Windows. Non-Windows tests may supply an explicit space value.
     Err(BootstrapError::InsufficientSpace(
-        "a consulta de espaço físico só está implementada para Windows".into(),
+        "a consulta de espaÃ§o fÃsico sÃ³ estÃ¡ implementada para Windows".into(),
     ))
 }
 
@@ -386,6 +412,187 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upgrades_v2_database_preserving_jobs_history_and_backup_across_reopen() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let migrations_dir = root.path().join("legacy-migrations");
+        std::fs::create_dir_all(&migrations_dir).expect("legacy migrations directory");
+        for name in ["0001_initial.sql", "0002_jobs_and_sources.sql"] {
+            let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("migrations")
+                .join(name);
+            std::fs::copy(source, migrations_dir.join(name)).expect("copy exact v2 migration");
+        }
+        let database_path = root.path().join("database").join("career.db");
+        std::fs::create_dir_all(database_path.parent().unwrap()).expect("database directory");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true)
+                    .foreign_keys(true),
+            )
+            .await
+            .expect("legacy database");
+        sqlx::migrate::Migrator::new(migrations_dir.clone())
+            .await
+            .expect("legacy migrator")
+            .run(&pool)
+            .await
+            .expect("apply v2");
+        sqlx::query("INSERT INTO job_sources (id, name, url, adapter, created_at, updated_at) VALUES (1, 'Company', 'https://boards.greenhouse.io/company', 'greenhouse', 1, 1)").execute(&pool).await.expect("source fixture");
+        sqlx::query("INSERT INTO source_configs (source_id, schema_version, config_json) VALUES (1, 1, '{}')").execute(&pool).await.expect("source config fixture");
+        sqlx::query("INSERT INTO jobs (id, title, first_seen_at, last_seen_at, content_hash, created_at, updated_at) VALUES (1, 'Engineer', 1, 1, 'hash', 1, 1)").execute(&pool).await.expect("job fixture");
+        sqlx::query("INSERT INTO job_source_entries (job_id, source_id, external_id, original_url, content_hash, first_seen_at, last_seen_at, scope_revision) VALUES (1, 1, 'ext-1', 'https://boards.greenhouse.io/company/jobs/1', 'hash', 1, 1, 1)").execute(&pool).await.expect("entry fixture");
+        sqlx::query("INSERT INTO scan_runs (id, trigger, state, started_at, finished_at) VALUES (1, 'manual', 'succeeded', 1, 2)").execute(&pool).await.expect("history fixture");
+        sqlx::query("INSERT INTO scan_source_runs (scan_run_id, source_id, state, started_at, finished_at, complete, scope_revision) VALUES (1, 1, 'succeeded', 1, 2, 1, 1)").execute(&pool).await.expect("source history fixture");
+        pool.close().await;
+
+        let app = initialize_at_with_available_space(root.path(), Some(u64::MAX))
+            .await
+            .expect("upgrade v2 database");
+        let epoch: String =
+            sqlx::query_scalar("SELECT value FROM app_metadata WHERE key='schema_epoch'")
+                .fetch_one(&app.database)
+                .await
+                .expect("new epoch");
+        let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
+            .fetch_one(&app.database)
+            .await
+            .expect("jobs preserved");
+        let history: i64 = sqlx::query_scalar("SELECT count(*) FROM scan_source_runs")
+            .fetch_one(&app.database)
+            .await
+            .expect("history preserved");
+        let index_exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_job_sources_adapter_board')").fetch_one(&app.database).await.expect("new index");
+        let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_one(&app.database)
+            .await
+            .expect("integrity");
+        assert_eq!(
+            (
+                epoch.as_str(),
+                jobs,
+                history,
+                index_exists,
+                integrity.as_str()
+            ),
+            ("3", 1, 1, true, "ok")
+        );
+        let foreign_key_violations: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM pragma_foreign_key_check")
+                .fetch_one(&app.database)
+                .await
+                .expect("foreign key integrity");
+        assert_eq!(foreign_key_violations, 0);
+        app.database.close().await;
+
+        let reopened = initialize_at_with_available_space(root.path(), Some(u64::MAX))
+            .await
+            .expect("idempotent reopen");
+        let jobs_after_reopen: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
+            .fetch_one(&reopened.database)
+            .await
+            .expect("reopened jobs");
+        let backups = std::fs::read_dir(root.path().join("recovery"))
+            .expect("recovery directory")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "db")
+            })
+            .count();
+        assert_eq!(jobs_after_reopen, 1);
+        assert_eq!(backups, 1);
+        reopened.database.close().await;
+        let backup_path = std::fs::read_dir(root.path().join("recovery"))
+            .expect("recovery directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "db"))
+            .expect("pre-migration backup exists");
+        let backup = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(backup_path))
+            .await
+            .expect("open pre-migration backup");
+        let backup_jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
+            .fetch_one(&backup)
+            .await
+            .expect("backup retains jobs");
+        let backup_integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_one(&backup)
+            .await
+            .expect("backup integrity");
+        assert_eq!((backup_jobs, backup_integrity.as_str()), (1, "ok"));
+        backup.close().await;
+    }
+
+    #[tokio::test]
+    async fn duplicate_boards_abort_upgrade_without_deleting_records() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let migrations_dir = root.path().join("legacy-migrations");
+        std::fs::create_dir_all(&migrations_dir).expect("legacy migrations directory");
+        for name in ["0001_initial.sql", "0002_jobs_and_sources.sql"] {
+            std::fs::copy(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("migrations")
+                    .join(name),
+                migrations_dir.join(name),
+            )
+            .expect("copy v2 migration");
+        }
+        let database_path = root.path().join("database").join("career.db");
+        std::fs::create_dir_all(database_path.parent().unwrap()).expect("database directory");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true)
+                    .foreign_keys(true),
+            )
+            .await
+            .expect("legacy database");
+        sqlx::migrate::Migrator::new(migrations_dir.clone())
+            .await
+            .expect("legacy migrator")
+            .run(&pool)
+            .await
+            .expect("apply v2");
+        for id in 1..=2 {
+            sqlx::query("INSERT INTO job_sources (id, name, url, adapter, created_at, updated_at) VALUES (?, ?, 'https://boards.greenhouse.io/company', 'greenhouse', 1, 1)").bind(id).bind(format!("Company {id}")).execute(&pool).await.expect("duplicate board fixture");
+        }
+        pool.close().await;
+        let result = initialize_at_with_available_space(root.path(), Some(u64::MAX)).await;
+        assert!(matches!(result, Err(BootstrapError::DuplicateBoards)));
+        let check = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&database_path))
+            .await
+            .expect("reopen preserved database");
+        let sources: i64 = sqlx::query_scalar("SELECT count(*) FROM job_sources")
+            .fetch_one(&check)
+            .await
+            .expect("sources retained");
+        let backups = std::fs::read_dir(root.path().join("recovery"))
+            .expect("recovery directory")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "db")
+            })
+            .count();
+        assert_eq!(sources, 2);
+        assert_eq!(backups, 1);
+        check.close().await;
+    }
+
+    #[tokio::test]
     async fn embedded_migrations_create_initial_schema_idempotently() {
         let options = SqliteConnectOptions::new()
             .filename(":memory:")
@@ -408,7 +615,7 @@ mod tests {
             .fetch_one(&pool)
             .await
             .expect("schema epoch");
-        assert_eq!(value, "2");
+        assert_eq!(value, "3");
     }
 
     #[tokio::test]

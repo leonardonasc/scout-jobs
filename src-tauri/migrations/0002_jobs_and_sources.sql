@@ -118,7 +118,6 @@ CREATE TABLE scan_errors (
 );
 
 CREATE INDEX idx_jobs_seen ON jobs(first_seen_at DESC, id DESC);
-CREATE UNIQUE INDEX idx_job_sources_adapter_board ON job_sources(adapter, url);
 CREATE INDEX idx_jobs_company ON jobs(company_id);
 CREATE INDEX idx_jobs_filter ON jobs(status, seniority, workplace, country_code);
 CREATE INDEX idx_source_entries_job ON job_source_entries(job_id);
