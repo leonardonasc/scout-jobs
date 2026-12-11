@@ -230,12 +230,12 @@ pub async fn validate_source(
     let source = load_source(&state.database, &public_id).await?;
     let (adapter, board_slug) = source_identity(&source)?;
     let filter = source_filter(&source)?;
-    ensure_cooldown_elapsed(&source)?;
     let _domain_permit = state
         .public_boards_domain
         .acquire()
         .await
         .map_err(|_| IpcError::busy())?;
+    ensure_domain_cooldown_elapsed(&state.database, &source, adapter).await?;
     ensure_growth_room(&state.app_data_dir, RUN_RESERVE_BYTES)
         .await
         .map_err(|_| IpcError::storage())?;
@@ -340,7 +340,6 @@ pub async fn collect_source(
     let _lease = SourceLease::acquire(&state, source_id)?;
     let source = load_source(&state.database, &public_id).await?;
     let (adapter, board_slug) = source_identity(&source)?;
-    ensure_cooldown_elapsed(&source)?;
     if source.status != "active" || source.enabled != 1 || source.policy_reviewed_at.is_none() {
         return Err(IpcError::invalid(
             "A fonte precisa estar validada e ativada antes da coleta manual.",
@@ -352,6 +351,7 @@ pub async fn collect_source(
         .acquire()
         .await
         .map_err(|_| IpcError::busy())?;
+    ensure_domain_cooldown_elapsed(&state.database, &source, adapter).await?;
     ensure_growth_room(&state.app_data_dir, RUN_RESERVE_BYTES)
         .await
         .map_err(|_| IpcError::storage())?;
@@ -629,6 +629,69 @@ mod board_url_tests {
         );
         assert!(canonical_board_url("lever", "http://jobs.eu.lever.co/example").is_err());
     }
+
+    #[tokio::test]
+    async fn host_cooldown_applies_to_sibling_boards_and_survives_reopen() {
+        let directory = tempfile::tempdir().expect("temporary test directory");
+        let path = directory.path().join("cooldown.db");
+        let options = || {
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true)
+        };
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options())
+            .await
+            .expect("open temporary database");
+        sqlx::query(
+            "CREATE TABLE job_sources (id INTEGER PRIMARY KEY, adapter TEXT NOT NULL, url TEXT NOT NULL, next_run_at INTEGER)",
+        )
+        .execute(&pool)
+        .await
+        .expect("create minimal sources table");
+        let cooldown_until = now_millis() + 60_000;
+        sqlx::query("INSERT INTO job_sources (id, adapter, url, next_run_at) VALUES (1, 'greenhouse', 'https://boards.greenhouse.io/first', ?), (2, 'greenhouse', 'https://boards.greenhouse.io/second', NULL), (3, 'lever', 'https://jobs.eu.lever.co/other', NULL)")
+            .bind(cooldown_until)
+            .execute(&pool)
+            .await
+            .expect("insert separate boards");
+        let sibling = SourceRecord {
+            id: 2,
+            public_id: "second".into(),
+            url: "https://boards.greenhouse.io/second".into(),
+            adapter: "greenhouse".into(),
+            status: "active".into(),
+            enabled: 1,
+            next_run_at: None,
+            scope_revision: 1,
+            policy_reviewed_at: Some(1),
+            config_json: "{}".into(),
+        };
+        let blocked = ensure_domain_cooldown_elapsed(&pool, &sibling, SourceAdapter::Greenhouse)
+            .await
+            .expect_err("sibling board shares Greenhouse host cooldown");
+        assert_eq!(blocked.code, "source_cooldown");
+        pool.close().await;
+
+        let reopened = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options())
+            .await
+            .expect("reopen temporary database");
+        assert!(
+            ensure_domain_cooldown_elapsed(&reopened, &sibling, SourceAdapter::Greenhouse)
+                .await
+                .is_err()
+        );
+        assert!(ensure_domain_cooldown_elapsed(
+            &reopened,
+            &sibling,
+            SourceAdapter::Lever { eu: true }
+        )
+        .await
+        .is_ok());
+    }
 }
 
 fn source_identity(source: &SourceRecord) -> Result<(SourceAdapter, String), IpcError> {
@@ -694,15 +757,38 @@ async fn begin_scan(
     })
 }
 
-fn ensure_cooldown_elapsed(source: &SourceRecord) -> Result<(), IpcError> {
-    if source.next_run_at.is_some_and(|at| at > now_millis()) {
-        return Err(IpcError {
-            code: "source_cooldown",
-            message: "A fonte pediu uma pausa antes de novas tentativas.",
-            retryable: true,
-        });
+async fn ensure_domain_cooldown_elapsed(
+    pool: &SqlitePool,
+    source: &SourceRecord,
+    adapter: SourceAdapter,
+) -> Result<(), IpcError> {
+    let now = now_millis();
+    if source.next_run_at.is_some_and(|at| at > now) {
+        return Err(source_cooldown_error());
+    }
+    let domain = adapter.api_host();
+    let domain_next_run_at: Option<i64> = sqlx::query_scalar(
+        "SELECT MAX(next_run_at) FROM job_sources WHERE (adapter = 'greenhouse' AND ? = 'boards-api.greenhouse.io') OR (adapter = 'ashby' AND ? = 'api.ashbyhq.com') OR (adapter = 'lever' AND ((url LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.eu.lever.co') OR (url NOT LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.lever.co')))"
+    )
+    .bind(domain)
+    .bind(domain)
+    .bind(domain)
+    .bind(domain)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| IpcError::database())?;
+    if domain_next_run_at.is_some_and(|at| at > now) {
+        return Err(source_cooldown_error());
     }
     Ok(())
+}
+
+fn source_cooldown_error() -> IpcError {
+    IpcError {
+        code: "source_cooldown",
+        message: "A fonte pediu uma pausa antes de novas tentativas.",
+        retryable: true,
+    }
 }
 
 fn estimate_collection_growth(collection: &CollectionResult) -> u64 {
@@ -766,6 +852,9 @@ async fn fail_scan(
     let cooldown = match error {
         crate::collectors::CollectorError::RateLimited {
             retry_after_seconds,
+        }
+        | crate::collectors::CollectorError::RetryDeferred {
+            retry_after_seconds,
         } => Some(
             now.saturating_add(
                 retry_after_seconds
@@ -788,6 +877,10 @@ async fn persist_scan(
     filter: &SourceFilter,
 ) -> Result<ScanCounts, IpcError> {
     let _writer = state.writer.lock().await;
+    let estimated_growth = estimate_collection_growth(collection).saturating_add(RUN_RESERVE_BYTES);
+    ensure_growth_room(&state.app_data_dir, estimated_growth)
+        .await
+        .map_err(|_| IpcError::storage())?;
     let mut tx = state
         .database
         .begin()
@@ -878,6 +971,10 @@ fn safe_error(error: &crate::collectors::CollectorError) -> (&'static str, &'sta
             "rate_limited",
             "A fonte limitou as requisições; tente mais tarde.",
         ),
+        E::RetryDeferred { .. } => (
+            "retry_deferred",
+            "A fonte pediu uma pausa antes de nova tentativa.",
+        ),
         E::AccessDenied => (
             "access_denied",
             "A fonte recusou o acesso. Verifique a autorização do board.",
@@ -962,6 +1059,7 @@ impl IpcError {
                 error,
                 crate::collectors::CollectorError::NetworkFailure
                     | crate::collectors::CollectorError::RateLimited { .. }
+                    | crate::collectors::CollectorError::RetryDeferred { .. }
                     | crate::collectors::CollectorError::RemoteFailure
             ),
         }

@@ -26,6 +26,8 @@ pub enum CollectorError {
     NetworkFailure,
     #[error("limite da fonte (429) excedido")]
     RateLimited { retry_after_seconds: u64 },
+    #[error("a fonte solicitou uma pausa antes de nova tentativa")]
+    RetryDeferred { retry_after_seconds: u64 },
     #[error("a fonte recusou o acesso")]
     AccessDenied,
     #[error("a fonte retornou erro temporário")]
@@ -78,8 +80,26 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
 
     let location = job.location_text.as_deref().unwrap_or_default();
     let combined = normalize_text(location);
+    let description = normalize_text(job.description_plain.as_deref().unwrap_or_default());
+    let negated_remote = contains_any(
+        &combined,
+        &[
+            "not remote",
+            "non-remote",
+            "no remote",
+            "remote not available",
+        ],
+    ) || contains_any(
+        &description,
+        &[
+            "not remote",
+            "non-remote",
+            "no remote",
+            "remote not available",
+        ],
+    );
     let structured_workplace = job.workplace_type.as_deref().map(normalize_text);
-    let workplace = match structured_workplace.as_deref() {
+    let inferred_workplace = match structured_workplace.as_deref() {
         Some("remote" | "remoto") => Some("remote".to_owned()),
         Some("hybrid" | "hibrido" | "hibrida") => Some("hybrid".to_owned()),
         Some("onsite" | "on-site" | "presencial") => Some("onsite".to_owned()),
@@ -98,38 +118,31 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
         }
         _ => None,
     };
-    let country_code = if contains_any(&combined, &["brasil", "brazil"]) {
-        Some("BR".to_owned())
-    } else if contains_any(&combined, &["united states", "usa", "estados unidos"]) {
-        Some("US".to_owned())
-    } else if contains_any(&combined, &["canada", "canadá"]) {
-        Some("CA".to_owned())
-    } else {
+    let workplace = if negated_remote {
         None
+    } else {
+        inferred_workplace
     };
-    let text_country = country_code;
+    let countries = country_mentions(&combined);
+    let location_ambiguous = countries.len() > 1;
+    let text_country = if location_ambiguous {
+        None
+    } else {
+        countries.into_iter().next()
+    };
     let structured_country = job.country_code.as_deref().map(str::to_ascii_uppercase);
     let country_conflict = structured_country
         .as_deref()
         .zip(text_country.as_deref())
-        .is_some_and(|(a, b)| a != b);
+        .is_some_and(|(a, b)| a != b)
+        || location_ambiguous;
     let country_code = if country_conflict {
         None
     } else {
         structured_country.or(text_country)
     };
-    let restricted_outside_brazil = contains_any(
-        &combined,
-        &[
-            "us only",
-            "usa only",
-            "united states only",
-            "must be in the us",
-            "must reside in the us",
-            "only in canada",
-            "canada only",
-        ],
-    );
+    let restricted_outside_brazil = explicitly_restricted_outside_brazil(&combined)
+        || explicitly_restricted_outside_brazil(&description);
     let region = normalize_text(&filter.region);
     if country_code
         .as_deref()
@@ -144,7 +157,7 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
     {
         return None;
     }
-    if workplace.as_deref() == Some("remote") && restricted_outside_brazil {
+    if restricted_outside_brazil {
         return None;
     }
     if matches!(workplace.as_deref(), Some("hybrid" | "onsite"))
@@ -155,7 +168,8 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
         return None;
     }
 
-    let location_warning = country_conflict || country_code.is_none() || workplace.is_none();
+    let location_warning =
+        country_conflict || country_code.is_none() || workplace.is_none() || negated_remote;
     Some(FilteredJob {
         job,
         seniority,
@@ -163,6 +177,41 @@ pub fn filter_job(job: CollectedJob, filter: &SourceFilter) -> Option<FilteredJo
         country_code,
         location_warning,
     })
+}
+
+fn country_mentions(location: &str) -> Vec<String> {
+    let countries = [
+        ("BR", &["brasil", "brazil"][..]),
+        ("US", &["united states", "usa", "estados unidos"][..]),
+        ("CA", &["canada"][..]),
+    ];
+    countries
+        .iter()
+        .filter(|(_, aliases)| contains_any(location, aliases))
+        .map(|(code, _)| (*code).to_owned())
+        .collect()
+}
+
+fn explicitly_restricted_outside_brazil(text: &str) -> bool {
+    contains_any(
+        text,
+        &[
+            "us only",
+            "usa only",
+            "united states only",
+            "must be in the us",
+            "must be in us",
+            "must reside in the us",
+            "must reside in us",
+            "applicants must reside in the us",
+            "applicants must reside in us",
+            "applicants must be based in the us",
+            "only in canada",
+            "canada only",
+            "must reside in canada",
+            "must be based in canada",
+        ],
+    )
 }
 
 fn role_matches(title: &str, role: &str) -> bool {
@@ -451,10 +500,13 @@ pub(crate) async fn fetch_greenhouse(
                     .retry_after
                     .is_some_and(|delay| delay > Duration::from_secs(30))
                 {
-                    return Err(CollectorError::RemoteFailure);
+                    return Err(retry_deferred_error(response.retry_after));
                 }
                 tokio::time::sleep(backoff(attempt, response.retry_after)).await;
                 continue;
+            }
+            if response.retry_after.is_some() {
+                return Err(retry_deferred_error(response.retry_after));
             }
             return Err(CollectorError::RemoteFailure);
         }
@@ -588,10 +640,13 @@ async fn fetch_with_retries(
                     .retry_after
                     .is_some_and(|delay| delay > Duration::from_secs(30))
                 {
-                    return Err(CollectorError::RemoteFailure);
+                    return Err(retry_deferred_error(response.retry_after));
                 }
                 tokio::time::sleep(backoff(attempt, response.retry_after)).await;
                 continue;
+            }
+            if response.retry_after.is_some() {
+                return Err(retry_deferred_error(response.retry_after));
             }
             return Err(CollectorError::RemoteFailure);
         }
@@ -814,6 +869,15 @@ fn backoff(attempt: u32, retry_after: Option<Duration>) -> Duration {
 
 fn rate_limited_error(retry_after: Option<Duration>) -> CollectorError {
     CollectorError::RateLimited {
+        retry_after_seconds: retry_after
+            .unwrap_or(Duration::from_secs(30))
+            .as_secs()
+            .max(1),
+    }
+}
+
+fn retry_deferred_error(retry_after: Option<Duration>) -> CollectorError {
+    CollectorError::RetryDeferred {
         retry_after_seconds: retry_after
             .unwrap_or(Duration::from_secs(30))
             .as_secs()
@@ -1132,7 +1196,9 @@ mod tests {
             external_id: "41".into(),
             title: "International Software Developer".into(),
             original_url: "https://boards.greenhouse.io/acme/jobs/41".into(),
-            description_plain: Some("Remote team. US only. Offices in Brazil.".into()),
+            description_plain: Some(
+                "Remote team. US offices are available. Offices in Brazil.".into(),
+            ),
             location_text: Some("Remote".into()),
             country_code: Some("BR".into()),
             workplace_type: Some("Remote".into()),
@@ -1174,7 +1240,7 @@ mod tests {
             external_id: "42".into(),
             title: "Software Engineer".into(),
             original_url: "https://boards.greenhouse.io/acme/jobs/42".into(),
-            description_plain: Some("Remote team. US only. Offices in Brazil.".into()),
+            description_plain: Some("Remote team. US offices are available.".into()),
             location_text: Some("Remote".into()),
             country_code: None,
             workplace_type: None,
@@ -1191,6 +1257,43 @@ mod tests {
         let conflict = filter_job(candidate, &filter).expect("conflict retained as unknown");
         assert_eq!(conflict.country_code, None);
         assert!(conflict.location_warning);
+    }
+
+    #[test]
+    fn explicit_residency_restrictions_and_ambiguous_locations_are_conservative() {
+        let filter = SourceFilter {
+            desired_roles: vec!["software engineer".into()],
+            seniorities: vec![],
+            region: String::new(),
+            remote_brazil: true,
+        };
+        let mut candidate = CollectedJob {
+            external_id: "43".into(),
+            title: "Software Engineer".into(),
+            original_url: "https://boards.greenhouse.io/acme/jobs/43".into(),
+            description_plain: Some("Applicants must reside in the US.".into()),
+            location_text: Some("Remote, Brazil".into()),
+            country_code: None,
+            workplace_type: Some("Remote".into()),
+            employment_type: None,
+            published_at: None,
+            company_name: None,
+        };
+        assert!(filter_job(candidate.clone(), &filter).is_none());
+
+        candidate.description_plain = None;
+        candidate.location_text = Some("Remote, Brazil / United States".into());
+        candidate.workplace_type = None;
+        let ambiguous = filter_job(candidate.clone(), &filter).expect("keep ambiguity visible");
+        assert_eq!(ambiguous.country_code, None);
+        assert!(ambiguous.location_warning);
+
+        candidate.location_text = Some("Not remote".into());
+        candidate.description_plain = Some("Brazil".into());
+        candidate.workplace_type = Some("Remote".into());
+        let negated = filter_job(candidate, &filter).expect("retain with uncertainty warning");
+        assert_eq!(negated.workplace, None);
+        assert!(negated.location_warning);
     }
 
     #[tokio::test]
@@ -1295,6 +1398,28 @@ mod tests {
             fetch_greenhouse("acme", &transport).await,
             Err(CollectorError::RateLimited {
                 retry_after_seconds: 31
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn greenhouse_503_retry_after_over_thirty_seconds_is_deferred() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/boards/acme/jobs"))
+            .respond_with(ResponseTemplate::new(503).insert_header("retry-after", "45"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let transport = MockServerTransport {
+            client: reqwest::Client::new(),
+            endpoint: server.uri(),
+        };
+
+        assert_eq!(
+            fetch_greenhouse("acme", &transport).await,
+            Err(CollectorError::RetryDeferred {
+                retry_after_seconds: 45
             })
         );
     }

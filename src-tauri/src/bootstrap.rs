@@ -13,9 +13,11 @@ pub enum BootstrapError {
     Directory(#[from] std::io::Error),
     #[error("nÃ£o foi possÃvel abrir o banco local")]
     Database(#[from] sqlx::Error),
-    #[error("nÃ£o foi possÃvel aplicar as migrations locais")]
+    #[error("Falha ao validar ou aplicar migrations locais. Preserve o banco e consulte o diagnóstico de inicialização antes de tentar novamente.")]
     Migration(#[from] sqlx::migrate::MigrateError),
-    #[error("Migration stopped: duplicate adapter and board URLs exist; data was preserved")]
+    #[error("A migration {version} registrada no banco tem checksum diferente do arquivo atual. A inicialização foi interrompida para preservar os dados. Não edite o histórico de migrations nem apague o banco; mantenha o arquivo e solicite diagnóstico de recuperação.")]
+    MigrationVersionMismatch { version: i64 },
+    #[error("Há boards duplicados para o mesmo adapter. A migration foi interrompida sem remover registros; revise os dados antes de tentar novamente.")]
     DuplicateBoards,
     #[error("diretÃ³rio local do aplicativo indisponÃvel")]
     AppData(#[from] tauri::Error),
@@ -84,7 +86,7 @@ async fn initialize_at_with_available_space(
     if migrations_pending {
         ensure_source_boards_unique(&database).await?;
     }
-    MIGRATOR.run(&database).await?;
+    MIGRATOR.run(&database).await.map_err(map_migration_error)?;
 
     Ok(AppState {
         database,
@@ -94,6 +96,15 @@ async fn initialize_at_with_available_space(
         collecting_sources: std::sync::Mutex::new(std::collections::HashSet::new()),
         public_boards_domain: tokio::sync::Semaphore::new(1),
     })
+}
+
+fn map_migration_error(error: sqlx::migrate::MigrateError) -> BootstrapError {
+    match error {
+        sqlx::migrate::MigrateError::VersionMismatch(version) => {
+            BootstrapError::MigrationVersionMismatch { version }
+        }
+        error => BootstrapError::Migration(error),
+    }
 }
 
 async fn ensure_source_boards_unique(database: &sqlx::SqlitePool) -> Result<(), BootstrapError> {
@@ -340,6 +351,15 @@ fn create_data_directories(root: &Path) -> std::io::Result<Vec<std::path::PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_checksum_mismatch_has_actionable_portuguese_error() {
+        let error = map_migration_error(sqlx::migrate::MigrateError::VersionMismatch(2));
+        let message = error.to_string();
+        assert!(message.contains("migration 2"));
+        assert!(message.contains("checksum diferente"));
+        assert!(message.contains("Não edite o histórico"));
+    }
 
     #[test]
     fn bootstrap_directories_are_idempotent() {
@@ -782,6 +802,97 @@ mod tests {
             .await
             .expect("snapshot data remains readable");
         assert_eq!(backup_value, "keep");
+        backup.close().await;
+    }
+
+    #[tokio::test]
+    async fn altered_v2_checksum_stops_upgrade_and_preserves_database_and_snapshot() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let migrations_dir = root.path().join("legacy-migrations");
+        std::fs::create_dir_all(&migrations_dir).expect("legacy migrations directory");
+        for name in ["0001_initial.sql", "0002_jobs_and_sources.sql"] {
+            let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("migrations")
+                .join(name);
+            std::fs::copy(source, migrations_dir.join(name)).expect("copy original migration");
+        }
+        let database_path = root.path().join("database").join("career.db");
+        std::fs::create_dir_all(database_path.parent().expect("database directory"))
+            .expect("database directory creation");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true)
+                    .foreign_keys(true),
+            )
+            .await
+            .expect("legacy database");
+        sqlx::migrate::Migrator::new(migrations_dir)
+            .await
+            .expect("legacy migrator")
+            .run(&pool)
+            .await
+            .expect("apply original v2 migrations");
+        sqlx::query("CREATE TABLE preserved_data (value TEXT NOT NULL)")
+            .execute(&pool)
+            .await
+            .expect("create preservation fixture");
+        sqlx::query("INSERT INTO preserved_data (value) VALUES ('keep')")
+            .execute(&pool)
+            .await
+            .expect("insert preservation fixture");
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = zeroblob(48) WHERE version = 2")
+            .execute(&pool)
+            .await
+            .expect("simulate checksum from altered published migration");
+        pool.close().await;
+
+        let result = initialize_at_with_available_space(root.path(), Some(u64::MAX)).await;
+        assert!(matches!(
+            result,
+            Err(BootstrapError::MigrationVersionMismatch { version: 2 })
+        ));
+        let original = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&database_path))
+            .await
+            .expect("reopen original database");
+        let value: String = sqlx::query_scalar("SELECT value FROM preserved_data")
+            .fetch_one(&original)
+            .await
+            .expect("preserved record remains");
+        assert_eq!(value, "keep");
+        let epoch: String =
+            sqlx::query_scalar("SELECT value FROM app_metadata WHERE key='schema_epoch'")
+                .fetch_one(&original)
+                .await
+                .expect("schema remains at v2");
+        assert_eq!(epoch, "2");
+        original.close().await;
+
+        let backup_path = std::fs::read_dir(root.path().join("recovery"))
+            .expect("recovery directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "db"))
+            .expect("pre-migration snapshot");
+        let backup = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(backup_path))
+            .await
+            .expect("open snapshot");
+        let backup_value: String = sqlx::query_scalar("SELECT value FROM preserved_data")
+            .fetch_one(&backup)
+            .await
+            .expect("snapshot retained record");
+        assert_eq!(backup_value, "keep");
+        let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_one(&backup)
+            .await
+            .expect("snapshot integrity check");
+        assert_eq!(integrity, "ok");
         backup.close().await;
     }
 
