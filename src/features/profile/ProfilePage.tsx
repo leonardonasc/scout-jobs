@@ -445,7 +445,6 @@ export function ProfilePage() {
               />
               <SkillsSection
                 document={baseline.document}
-                latest={latest}
                 save={save}
                 locked={locked}
                 patch={patch}

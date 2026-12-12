@@ -143,7 +143,13 @@ export function buildReview(
   const current = currentBasics(document);
   const basics: BasicsReview[] = [];
   for (const field of Object.keys(BASICS_LABELS) as BasicsKey[]) {
-    const imported = (proposal.basics[field] ?? "").trim();
+    // "Outro site" saiu do perfil: o site importado só entra como portfólio.
+    if (field === "website") continue;
+    const raw =
+      field === "portfolio"
+        ? (proposal.basics.portfolio ?? proposal.basics.website)
+        : proposal.basics[field];
+    const imported = (raw ?? "").trim();
     if (!imported) continue;
     const existing = current[field].trim();
     if (existing && sameValue(field, existing, imported)) continue;

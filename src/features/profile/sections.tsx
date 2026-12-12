@@ -9,16 +9,15 @@ import {
   SlidersHorizontal,
   Sparkles,
   UserRound,
+  X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type {
-  Experience,
   PersonalVisibility,
   ProfileBasics,
   ProfileDocument,
   ProfileWrite,
-  Project,
 } from "./api.ts";
 import {
   CheckboxGroup,
@@ -37,6 +36,7 @@ import {
   applyLanguagePatch,
   applyProjectPatch,
   applySkillPatch,
+  foldKey,
   type ImportPatch,
 } from "./importModel.ts";
 import {
@@ -66,7 +66,6 @@ import {
   newCertification,
   newDirection,
   newEducation,
-  newEvidence,
   newExperience,
   newLanguage,
   newProject,
@@ -80,8 +79,6 @@ import {
   removeAt,
   replaceAt,
   SALARY_PERIOD_OPTIONS,
-  SKILL_CATEGORY_OPTIONS,
-  SKILL_LEVEL_OPTIONS,
   type SkillForm,
   sameDraft,
   skillToForm,
@@ -319,30 +316,10 @@ export function BasicsSection({ document, save, locked, patch }: SectionProps) {
           onChange={(portfolio) => set({ portfolio })}
           maxLength={300}
         />
-        <TextField
-          label="Outro site"
-          type="url"
-          value={draft.website}
-          onChange={(website) => set({ website })}
-          maxLength={300}
-        />
         <VisibilityField
           label="Privacidade dos links"
           value={draft.visibility.links}
           onChange={(links) => setVisibility({ links })}
-        />
-        <TextAreaField
-          label="Contexto livre"
-          value={draft.freeContext}
-          onChange={(freeContext) => set({ freeContext })}
-          maxLength={20000}
-          rows={5}
-          hint="Informações extras que ajudam a explicar sua trajetória. Nunca é enviado para fora do computador."
-        />
-        <VisibilityField
-          label="Privacidade do contexto livre"
-          value={draft.visibility.freeContext}
-          onChange={(freeContext) => setVisibility({ freeContext })}
         />
       </div>
     </SectionCard>
@@ -881,13 +858,6 @@ export function EducationSection(props: SectionProps) {
             value={item.endDate}
             onChange={(endDate) => update({ endDate })}
           />
-          <TextField
-            label="Carga horária (h)"
-            value={item.workloadHoursText}
-            onChange={(workloadHoursText) => update({ workloadHoursText })}
-            inputMode="numeric"
-            maxLength={6}
-          />
           <VisibilityField
             value={item.visibility}
             onChange={(visibility) => update({ visibility })}
@@ -1008,156 +978,120 @@ export function LanguagesSection(props: SectionProps) {
   );
 }
 
-function evidenceOptions(experiences: Experience[], projects: Project[]) {
-  return [
-    ...experiences
-      .filter((item) => item.id !== null)
-      .map((item) => ({
-        value: `experience:${item.id}`,
-        label: `Experiência · ${item.role} — ${item.company}`,
-      })),
-    ...projects
-      .filter((item) => item.id !== null)
-      .map((item) => ({
-        value: `project:${item.id}`,
-        label: `Projeto · ${item.name}`,
-      })),
-  ];
-}
-
-export function SkillsSection(
-  props: SectionProps & { latest: ProfileDocument },
-) {
-  const options = evidenceOptions(
-    props.latest.experiences,
-    props.latest.projects,
+export function SkillsSection({ document, save, locked, patch }: SectionProps) {
+  const { draft, setDraft, dirty, reset, discard } = useDraft(() =>
+    document.skills.map(skillToForm),
   );
+  useImportPatch(patch, (next) =>
+    setDraft((items) => applySkillPatch(items, next)),
+  );
+  const inputId = useId();
+  const [name, setName] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+
+  function add() {
+    const names = name
+      .split(/[,;]/)
+      .map((value) => value.trim().replace(/\s+/g, " "))
+      .filter((value) => value !== "");
+    if (names.length === 0) return;
+    const tooLong = names.find((value) => value.length > 60);
+    if (tooLong) {
+      setMessage("Cada competência pode ter até 60 caracteres.");
+      return;
+    }
+    const known = new Set(draft.map((item) => foldKey(item.name)));
+    const added: SkillForm[] = [];
+    const repeated: string[] = [];
+    for (const value of names) {
+      const key = foldKey(value);
+      if (known.has(key)) {
+        repeated.push(value);
+        continue;
+      }
+      known.add(key);
+      added.push({ ...newSkill(), name: value });
+    }
+    if (added.length > 0) setDraft((items) => [...items, ...added]);
+    setName("");
+    setMessage(
+      repeated.length > 0 ? `Já cadastrada: ${repeated.join(", ")}.` : null,
+    );
+  }
+
   return (
-    <ListSection<SkillForm>
-      {...props}
+    <SectionCard
       id="profile-skills"
       title="Competências"
-      description="Nível, anos de experiência, contexto de uso e evidências."
+      description="Tecnologias e habilidades que você domina. Digite e pressione Enter."
       icon={<Sparkles size={16} />}
-      itemLabel="Competência"
-      addLabel="Adicionar competência"
-      emptyText="Nenhuma competência cadastrada."
-      fromDocument={(document) => document.skills.map(skillToForm)}
-      toWrite={(items) => ({
-        kind: "section",
-        section: {
-          kind: "skills",
-          items: items.map((item, index) => formToSkill(item, index)),
-        },
-      })}
-      newItem={newSkill}
-      applyPatch={applySkillPatch}
-      subtitle={(item) => item.name}
-      footerNote="Evidências só podem apontar para experiências e projetos já salvos."
-      renderItem={(item, update) => (
-        <>
-          <TextField
-            label="Competência"
-            value={item.name}
-            onChange={(name) => update({ name })}
-            maxLength={60}
-            required
-          />
-          <SelectField
-            label="Categoria"
-            value={item.category}
-            onChange={(category) => update({ category })}
-            options={SKILL_CATEGORY_OPTIONS}
-            emptyLabel="Não informada"
-          />
-          <SelectField
-            label="Nível"
-            value={item.level}
-            onChange={(level) => update({ level })}
-            options={SKILL_LEVEL_OPTIONS}
-            emptyLabel="Não informado"
-          />
-          <TextField
-            label="Anos de experiência"
-            value={item.yearsText}
-            onChange={(yearsText) => update({ yearsText })}
-            inputMode="decimal"
-            maxLength={4}
-          />
-          <TextField
-            label="Contexto de uso"
-            value={item.context}
-            onChange={(context) => update({ context })}
-            maxLength={300}
-            wide
-          />
-          <VisibilityField
-            value={item.visibility}
-            onChange={(visibility) => update({ visibility })}
-          />
-          <fieldset className="profile-evidence wide">
-            <legend>Evidências</legend>
-            {item.evidence.length === 0 && (
-              <small>Nenhuma evidência vinculada.</small>
-            )}
-            {item.evidence.map((evidence, evidenceIndex) => (
-              <div className="profile-evidence-row" key={evidence.key}>
-                <SelectField
-                  label={`Vínculo ${evidenceIndex + 1}`}
-                  value={evidence.link}
-                  onChange={(link) =>
-                    update({
-                      evidence: replaceAt(item.evidence, evidenceIndex, {
-                        ...evidence,
-                        link,
-                      }),
-                    })
-                  }
-                  options={options}
-                  emptyLabel="Somente descrição"
-                />
-                <TextField
-                  label="Descrição"
-                  value={evidence.description}
-                  onChange={(description) =>
-                    update({
-                      evidence: replaceAt(item.evidence, evidenceIndex, {
-                        ...evidence,
-                        description,
-                      }),
-                    })
-                  }
-                  maxLength={300}
-                  required={evidence.link === ""}
-                />
-                <Button
-                  className="secondary-button"
-                  type="button"
-                  aria-label={`Remover evidência ${evidenceIndex + 1}`}
-                  onClick={() =>
-                    update({
-                      evidence: removeAt(item.evidence, evidenceIndex),
-                    })
-                  }
-                >
-                  Remover
-                </Button>
-              </div>
-            ))}
-            <Button
-              className="secondary-button"
-              type="button"
-              disabled={item.evidence.length >= 10}
-              onClick={() =>
-                update({ evidence: [...item.evidence, newEvidence()] })
-              }
-            >
-              <Plus size={14} />
-              Adicionar evidência
-            </Button>
-          </fieldset>
-        </>
+      dirty={dirty}
+      locked={locked}
+      onDiscard={() => {
+        setMessage(null);
+        discard();
+      }}
+      onSubmit={async () => {
+        const result = await save({
+          kind: "section",
+          section: {
+            kind: "skills",
+            items: draft.map((item, index) => formToSkill(item, index)),
+          },
+        });
+        reset(result.skills.map(skillToForm));
+      }}
+    >
+      <div className="skill-entry wide">
+        <label className="sr-only" htmlFor={inputId}>
+          Nova competência
+        </label>
+        <input
+          id={inputId}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              add();
+            }
+          }}
+          placeholder="Ex.: Next.js, TypeScript, PostgreSQL"
+          maxLength={400}
+          autoComplete="off"
+          aria-describedby={`${inputId}-hint`}
+        />
+        <Button
+          className="secondary-button"
+          type="button"
+          onClick={add}
+          disabled={name.trim() === ""}
+        >
+          <Plus size={14} />
+          Adicionar
+        </Button>
+      </div>
+      <p className="skill-hint wide" id={`${inputId}-hint`} aria-live="polite">
+        {message ?? "Separe por vírgula para adicionar várias de uma vez."}
+      </p>
+      {draft.length === 0 ? (
+        <p className="profile-empty">Nenhuma competência cadastrada.</p>
+      ) : (
+        <ul className="skill-chips wide" aria-label="Competências cadastradas">
+          {draft.map((item, index) => (
+            <li key={item.key} className="skill-chip">
+              <span>{item.name}</span>
+              <button
+                type="button"
+                aria-label={`Remover ${item.name}`}
+                onClick={() => setDraft((items) => removeAt(items, index))}
+              >
+                <X size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
-    />
+    </SectionCard>
   );
 }

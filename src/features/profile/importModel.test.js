@@ -103,6 +103,29 @@ const proposal = (overrides = {}) => ({
 });
 
 describe("buildReview", () => {
+  test("imported site becomes portfolio; the removed 'other site' field is never proposed", () => {
+    const review = buildReview(
+      proposal({ basics: { website: "https://exemplo.dev" } }),
+      documentWith(),
+    );
+    expect(review.basics.map((item) => [item.field, item.imported])).toEqual([
+      ["portfolio", "https://exemplo.dev"],
+    ]);
+    const withPortfolio = buildReview(
+      proposal({
+        basics: {
+          portfolio: "https://portfolio.dev",
+          website: "https://blog.dev",
+        },
+      }),
+      documentWith(),
+    );
+    expect(withPortfolio.basics.map((item) => item.field)).toEqual([
+      "portfolio",
+    ]);
+    expect(withPortfolio.basics[0].imported).toBe("https://portfolio.dev");
+  });
+
   test("basics: empty fields preselected, conflicts need opt-in, equal values skipped", () => {
     const document = documentWith({
       basics: {
