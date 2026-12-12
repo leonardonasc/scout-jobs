@@ -2,7 +2,7 @@
 
 Aplicativo desktop local-first para descobrir vagas, comparar requisitos com o perfil profissional e preparar candidaturas personalizadas. Windows, uso pessoal, sem infraestrutura mensal obrigatória.
 
-**Estado:** Fase 1 (fundação) concluída na `main`. Fase 2 (coleta vertical: Greenhouse, Lever e Ashby, normalização, dedup e lista de vagas) em revisão no PR #5. Próximas: Perfil (3), Matching (4) e Documentos/currículo otimizado (5); scheduler/bandeja vem depois (6). IA somente local via Ollama (Llama), com template sem IA de reserva. Scout é nome provisório; ver `docs/ROADMAP.md`.
+**Estado:** Fase 1 (fundação) concluída na `main`. Fase 2 (coleta vertical: Greenhouse, Lever e Ashby, normalização, dedup e lista de vagas) em revisão no PR #5. Fase 3 (Perfil: CRUD em seções, evidências, direcionamentos, preferências e privacidade) implementada na branch `feat/fase-03-profile`; importação PDF/DOCX e GitHub pendentes. Próximas: Matching (4) e Documentos/currículo otimizado (5); scheduler/bandeja vem depois (6). IA somente local via Ollama (Llama), com template sem IA de reserva. Scout é nome provisório; ver `docs/ROADMAP.md`.
 
 ## Requisitos de desenvolvimento
 
