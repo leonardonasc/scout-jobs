@@ -24,6 +24,9 @@ tauri-plugin-single-instance = "2"
 thiserror = "2"
 time = { version = "0.3.55", features = ["parsing"] }
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+lopdf = { version = "0.48.0", default-features = false }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
+quick-xml = "0.42.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }

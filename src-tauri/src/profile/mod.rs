@@ -4,7 +4,12 @@
 
 pub mod commands;
 pub mod domain;
+pub mod github_import;
+pub mod import_commands;
+pub mod import_types;
 pub mod repository;
+pub mod resume_heuristics;
+pub mod resume_text;
 
 #[cfg(test)]
 mod tests;

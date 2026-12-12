@@ -23,6 +23,17 @@ pub struct ProfileError {
     field: Option<String>,
 }
 
+impl ProfileError {
+    pub(super) fn new(code: &'static str, message: impl Into<String>, retryable: bool) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            retryable,
+            field: None,
+        }
+    }
+}
+
 impl From<ValidationError> for ProfileError {
     fn from(error: ValidationError) -> Self {
         Self {

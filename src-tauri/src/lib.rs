@@ -40,7 +40,9 @@ pub fn run() -> Result<(), tauri::Error> {
             profile::commands::get_profile,
             profile::commands::save_profile_basics,
             profile::commands::save_job_preferences,
-            profile::commands::save_profile_section
+            profile::commands::save_profile_section,
+            profile::import_commands::parse_resume_import,
+            profile::import_commands::fetch_github_import
         ])
         .run(tauri::generate_context!())
 }
