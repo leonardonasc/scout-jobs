@@ -84,3 +84,38 @@ Backups: meta de 7, não garantia quando espaço insuficiente; nunca remover úl
 - A multi-seleção de senioridade combina OR entre itens selecionados; senioridade vazia inclui todas, inclusive desconhecidas. Outros filtros permanecem AND. Alterar filtros na tela Vagas não aciona coleta.
 - Verificação local: `cargo check --offline`, `cargo test --offline` (40 passaram), `cargo fmt --check`, `cargo clippy --offline --all-targets --locked -- -D warnings`, typecheck, Biome, testes frontend (2 passaram), build Vite e instalador NSIS passaram. `git diff --check` passou; o Git alerta apenas sobre conversão LF/CRLF no Windows. Nenhum teste usa fonte real.
 - Correções permanecem apenas no workspace local. Sem commit, push, merge, publicação de código, fonte real ou Fase 3; relatório será comentado no PR #5 e issue #4. A autorização de publicação de código continua pendente.
+
+## Decisões de produto — 11/12/2026
+
+| ID | Decisão | Estado |
+|---|---|---|
+| D16 | Lista de vagas esconde score < 70 por padrão; filtro de compatibilidade mínima (%) ajustável; score determinístico sem IA | confirmado |
+| D17 | Score null/cobertura baixa (< 50) não ocultados, selo "análise incompleta" | confirmado |
+| D18 | Vagas em cards; modal com descrição, stacks/requisitos e compatibilidade; botão "Otimizar currículo para esta vaga" gera currículo ATS e exporta PDF | confirmado |
+| D19 | Currículo somente sob demanda; geração automática (85/70, 10/dia) removida do escopo | confirmado |
+| D20 | IA apenas sob demanda (currículo por vaga e, possivelmente, busca de vagas); provedor decidido em D24; PC mínimo depois | confirmado (PC mínimo pendente) |
+| D21 | LinkedIn, Google (vagas), Indeed e outros via importação manual ou API oficial autorizada; sem scraping/bypass | confirmado |
+| D22 | Candidaturas, Kanban, agenda e cartas de apresentação seguem no MVP | confirmado |
+| D23 | Ordem do ROADMAP: núcleo primeiro, ver D25 | confirmado |
+
+Conflitos resolvidos pela decisão mais recente: D19 substitui o gatilho automático de AI.md/MATCHING.md e RES-03; D16 acrescenta corte de visualização à classificação de MATCHING.md. Escolha do "Google" como Google Jobs é interpretação a confirmar.
+
+## Decisões de produto — 11/12/2026 (IA local e ordem)
+
+| ID | Decisão | Estado |
+|---|---|---|
+| D24 | IA somente local: Ollama com modelo da família Llama; sem Gemini/provedor externo; template sem IA como reserva; sem download automático de modelo; referência Llama ~3B/8B quantizado; PC mínimo a medir | confirmado (PC mínimo pendente) |
+| D25 | ROADMAP reordenado: 1 Fundação, 2 Coleta, 3 Perfil, 4 Matching, 5 Documentos/currículo otimizado, 6 Scheduler e recursos, 7 Candidaturas, 8 Expansão de fontes, 9 Robustez, 10 Polimento | confirmado (posição do Scheduler antes de Candidaturas é proposta) |
+
+D24 substitui D13 e a proposta Gemini de D20; restrição mais forte que AGENTS.md ("IA externa somente com autorização"), sem conflito. A resposta do usuário ("manter só o lema local") foi interpretada como "Llama local" por erro de transcrição; confirmar. D25: Scheduler antes de Candidaturas porque coleta automática alimenta o fluxo principal de vagas e porque tray/limpeza/cota contínua não devem ser adiados (Cortes de escopo do ROADMAP); Candidaturas depende só de vagas e currículos, não do scheduler. Registros anteriores citam a numeração antiga (ex.: "Fase 3" = scheduler).
+
+## Decisões de produto — 11/12/2026 (fontes)
+
+| ID | Decisão | Estado |
+|---|---|---|
+| D26 | Selo "análise incompleta" (score null ou cobertura < 50) | confirmado |
+| D27 | "Google" = Google Jobs | confirmado |
+| D28 | Fontes desejadas: LinkedIn, Google Jobs, Indeed, Glassdoor, Gupy, Sólides, Remotar, Trabalha Brasil, InfoJobs; catálogo e caminho de acesso em COLLECTORS.md | confirmado |
+| D29 | Sugestões (Get on Board, Himalayas, Remotive, Catho, Vagas.com, BNE, Programathor, GeekHunter, TechTrampos, Revelo) e prioridade de integração | confirmado (11/12/2026): importação manual na Fase 5; Get on Board primeira fonte nova após validar termos; demais sugestões seguem a validar |
+
+LinkedIn, Indeed, Glassdoor e InfoJobs ficam só por texto colado, pois termos proíbem acesso automatizado ou a API é restrita a parceiros. Importação manual (JOB-06) passa a ser o caminho principal para essas fontes; antecipada para a Fase 5 (núcleo) por decisão do usuário.

@@ -14,7 +14,7 @@ flowchart TD
  UC --> PORT[Portas de persistência / rede / IA]
  PORT --> DB[(SQLite)]
  PORT --> HTTP[Fontes autorizadas]
- PORT --> AI[Ollama ou provedor autorizado]
+ PORT --> AI[Ollama local - Llama / template sem IA]
  S[Scheduler Tokio] --> UC
  S --> DB
  S --> EV[Eventos IPC / notificações]
