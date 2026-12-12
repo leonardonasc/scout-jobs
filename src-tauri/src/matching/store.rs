@@ -1,1 +1,302 @@
-//! Persistência do cache de matches (preenchida no próximo passo).
+//! Cache persistido dos matches: recalcula só o que ficou desatualizado.
+
+use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
+use tokio::sync::Mutex;
+
+use super::{evaluate, Eligibility, JobInput, ProfileFacts, Today, Weights};
+use super::{ALGORITHM_VERSION, MIN_COVERAGE};
+use crate::app_state::AppState;
+use crate::profile::repository;
+
+/// Um recálculo por vez (lista de vagas, perfil salvo e coleta podem pedir juntos).
+static REFRESH: Mutex<()> = Mutex::const_new(());
+
+#[derive(Debug)]
+pub enum StoreError {
+    Database,
+}
+
+impl From<sqlx::Error> for StoreError {
+    fn from(_: sqlx::Error) -> Self {
+        Self::Database
+    }
+}
+
+impl From<repository::RepositoryError> for StoreError {
+    fn from(_: repository::RepositoryError) -> Self {
+        Self::Database
+    }
+}
+
+pub fn today() -> Today {
+    let now = time::OffsetDateTime::now_utc();
+    Today {
+        year: now.year(),
+        month: u32::from(u8::from(now.month())),
+    }
+}
+
+/// Parte da chave que depende do perfil, das regras e do mês corrente.
+pub fn profile_key(facts: &ProfileFacts, weights: &Weights) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!(
+        "a{ALGORITHM_VERSION}|d{}|{weights:?}|{}",
+        super::dictionary::DICTIONARY_VERSION,
+        facts.fingerprint()
+    ));
+    hex(&hasher.finalize())
+}
+
+fn job_key(profile_key: &str, job: &JobRow) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!(
+        "{profile_key}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}",
+        job.input.title,
+        job.input.company,
+        job.input.seniority,
+        job.input.workplace,
+        job.input.location,
+        job.input.country_code,
+        job.content_hash
+    ));
+    hex(&hasher.finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+struct JobRow {
+    id: i64,
+    input: JobInput,
+    content_hash: String,
+    stored_key: Option<String>,
+}
+
+struct Computed {
+    job_id: i64,
+    key: String,
+    score: Option<u8>,
+    coverage: u8,
+    eligibility: &'static str,
+    incomplete: bool,
+    classification: Option<&'static str>,
+    json: String,
+}
+
+/// Recalcula os matches desatualizados. Devolve quantos foram gravados.
+pub async fn refresh_matches(state: &AppState) -> Result<usize, StoreError> {
+    let _guard = REFRESH.lock().await;
+    let weights = Weights::default();
+    let document = {
+        let mut conn = state.database.acquire().await?;
+        repository::load_profile(&mut conn).await?
+    };
+    let facts = ProfileFacts::from_document(&document, today());
+    let profile_key = profile_key(&facts, &weights);
+    let jobs = load_jobs(&state.database).await?;
+    let stale: Vec<(JobRow, String)> = jobs
+        .into_iter()
+        .filter_map(|job| {
+            let key = job_key(&profile_key, &job);
+            (job.stored_key.as_deref() != Some(key.as_str())).then_some((job, key))
+        })
+        .collect();
+    if stale.is_empty() {
+        return Ok(0);
+    }
+    // Extração e pontuação são CPU puro: fora das threads de IO.
+    let computed = tokio::task::spawn_blocking(move || {
+        stale
+            .into_iter()
+            .map(|(job, key)| {
+                let result = evaluate(&facts, &job.input, &weights);
+                Computed {
+                    job_id: job.id,
+                    key,
+                    score: result.score,
+                    coverage: result.coverage,
+                    eligibility: match result.eligibility {
+                        Eligibility::Eligible => "eligible",
+                        Eligibility::Ineligible => "ineligible",
+                        Eligibility::Unknown => "unknown",
+                    },
+                    incomplete: result.incomplete,
+                    classification: result.classification,
+                    json: serde_json::to_string(&result).unwrap_or_else(|_| "{}".into()),
+                }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|_| StoreError::Database)?;
+
+    let now = now_millis();
+    let _writer = state.writer.lock().await;
+    let mut transaction = state.database.begin().await?;
+    for item in &computed {
+        sqlx::query(
+            "INSERT INTO job_matches (job_id, match_key, score, coverage, eligibility, incomplete, classification, result_json, computed_at)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?)
+             ON CONFLICT(job_id) DO UPDATE SET match_key = excluded.match_key, score = excluded.score, coverage = excluded.coverage, eligibility = excluded.eligibility, incomplete = excluded.incomplete, classification = excluded.classification, result_json = excluded.result_json, computed_at = excluded.computed_at",
+        )
+        .bind(item.job_id)
+        .bind(&item.key)
+        .bind(item.score.map(i64::from))
+        .bind(i64::from(item.coverage))
+        .bind(item.eligibility)
+        .bind(i64::from(item.incomplete))
+        .bind(item.classification)
+        .bind(&item.json)
+        .bind(now)
+        .bind(item.job_id)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    transaction.commit().await?;
+    Ok(computed.len())
+}
+
+async fn load_jobs(pool: &SqlitePool) -> Result<Vec<JobRow>, StoreError> {
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT j.id, j.title, c.name, j.description_plain, j.seniority, j.workplace, j.location_text, j.country_code, j.content_hash, m.match_key
+         FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_matches m ON m.job_id = j.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| JobRow {
+            id: row.0,
+            input: JobInput {
+                title: row.1,
+                company: row.2,
+                description: row.3,
+                seniority: row.4,
+                workplace: row.5,
+                location: row.6,
+                country_code: row.7,
+            },
+            content_hash: row.8,
+            stored_key: row.9,
+        })
+        .collect())
+}
+
+/// Explicação completa guardada para uma vaga (JSON do `MatchResult`).
+pub async fn match_detail(
+    pool: &SqlitePool,
+    public_id: &str,
+) -> Result<Option<serde_json::Value>, StoreError> {
+    let json: Option<String> = sqlx::query_scalar(
+        "SELECT m.result_json FROM job_matches m JOIN jobs j ON j.id = m.job_id WHERE j.public_id = ?",
+    )
+    .bind(public_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(json.and_then(|value| serde_json::from_str(&value).ok()))
+}
+
+/// Cobertura mínima para o filtro não esconder a vaga.
+pub const FILTER_MIN_COVERAGE: i64 = MIN_COVERAGE as i64;
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::commands::{write_profile, Write};
+    use crate::profile::domain::{ProfileSection, Skill};
+
+    async fn insert_job(state: &AppState, title: &str, description: &str) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO jobs (title, description_plain, seniority, workplace, first_seen_at, last_seen_at, content_hash, created_at, updated_at)
+             VALUES (?, ?, 'mid', 'remote', 1, 1, ?, 1, 1) RETURNING id",
+        )
+        .bind(title)
+        .bind(description)
+        .bind(format!("hash-{title}"))
+        .fetch_one(&state.database)
+        .await
+        .expect("insert job")
+    }
+
+    async fn stored(state: &AppState, job_id: i64) -> (Option<i64>, i64, String) {
+        sqlx::query_as("SELECT score, coverage, match_key FROM job_matches WHERE job_id = ?")
+            .bind(job_id)
+            .fetch_one(&state.database)
+            .await
+            .expect("match row")
+    }
+
+    #[tokio::test]
+    async fn caches_and_recalculates_when_the_profile_changes() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let state = crate::bootstrap::initialize_at(root.path())
+            .await
+            .expect("start");
+        let job = insert_job(
+            &state,
+            "Desenvolvedor Rust",
+            "Requisitos:\n- Rust\n- PostgreSQL",
+        )
+        .await;
+
+        assert_eq!(refresh_matches(&state).await.expect("refresh"), 1);
+        let (score_before, _, key_before) = stored(&state, job).await;
+        assert_eq!(
+            refresh_matches(&state).await.expect("cached"),
+            0,
+            "nothing stale"
+        );
+
+        write_profile(
+            &state,
+            0,
+            Write::Section(ProfileSection::Skills(vec![Skill {
+                name: "rust".into(),
+                visibility: "visible".into(),
+                ..Skill::default()
+            }])),
+        )
+        .await
+        .expect("save skills");
+        assert_eq!(refresh_matches(&state).await.expect("refresh"), 1);
+        let (score_after, coverage, key_after) = stored(&state, job).await;
+        assert_ne!(key_before, key_after);
+        assert_ne!(score_before, score_after);
+        assert!(coverage > 0);
+
+        // Vaga removida leva o cache junto (ON DELETE CASCADE).
+        sqlx::query("DELETE FROM jobs WHERE id = ?")
+            .bind(job)
+            .execute(&state.database)
+            .await
+            .expect("delete job");
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM job_matches")
+            .fetch_one(&state.database)
+            .await
+            .expect("count");
+        assert_eq!(left, 0);
+        state.database.close().await;
+    }
+}

@@ -389,6 +389,8 @@ pub async fn collect_source(
     } else {
         "partial"
     };
+    // Vagas novas ou alteradas já saem com compatibilidade calculada.
+    let _ = crate::matching::store::refresh_matches(&state).await;
     let _ = app.emit(
         "jobs:changed",
         serde_json::json!({"sourceId":source.public_id,"runId":run.public_id}),

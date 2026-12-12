@@ -1,4 +1,5 @@
 use serde::Serialize;
+use sqlx::Row;
 use sqlx::{QueryBuilder, Sqlite};
 use tauri::State;
 
@@ -53,6 +54,12 @@ pub struct JobListItem {
     pub published_at: Option<i64>,
     pub source_names: String,
     pub source_urls: String,
+    /// Compatibilidade 0–100; `None` quando nada pôde ser avaliado.
+    pub match_score: Option<i64>,
+    pub match_coverage: Option<i64>,
+    pub match_classification: Option<String>,
+    pub match_incomplete: bool,
+    pub match_eligibility: Option<String>,
 }
 
 #[tauri::command]
@@ -232,7 +239,15 @@ pub async fn list_jobs(
     seniorities: Vec<String>,
     workplace: Option<String>,
     location: Option<String>,
+    min_score: Option<i64>,
 ) -> Result<Vec<JobListItem>, IpcError> {
+    // Cache desatualizado (perfil, vaga ou regra mudou) é recalculado antes de
+    // listar; falha no matching não impede ver as vagas.
+    let _ = crate::matching::store::refresh_matches(&state).await;
+    let min_score = min_score.unwrap_or(0);
+    if !(0..=100).contains(&min_score) {
+        return Err(invalid_input("Compatibilidade mínima inválida."));
+    }
     let query = query
         .unwrap_or_default()
         .trim()
@@ -251,7 +266,7 @@ pub async fn list_jobs(
         .collect::<String>()
         .to_lowercase();
     let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(group_concat(DISTINCT s.name), ''), COALESCE(group_concat(DISTINCT e.original_url), '') FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id WHERE (",
+        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(group_concat(DISTINCT s.name), ''), COALESCE(group_concat(DISTINCT e.original_url), ''), m.score, m.coverage, m.classification, COALESCE(m.incomplete, 1), m.eligibility FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_matches m ON m.job_id = j.id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id WHERE (",
     );
     builder
         .push_bind(&query)
@@ -283,46 +298,49 @@ pub async fn list_jobs(
         .push(" = '' OR instr(lower(COALESCE(j.location_text, '')), ")
         .push_bind(&location)
         .push(") > 0)");
+    // Filtro de compatibilidade: análise incompleta (sem nota ou cobertura
+    // baixa) nunca é escondida; inelegível sai quando há corte.
+    builder
+        .push(" AND (")
+        .push_bind(min_score)
+        .push(" = 0 OR m.job_id IS NULL OR m.score IS NULL OR m.coverage < ")
+        .push_bind(crate::matching::store::FILTER_MIN_COVERAGE)
+        .push(" OR (m.score >= ")
+        .push_bind(min_score)
+        .push(" AND m.eligibility <> 'ineligible'))");
     builder.push(" GROUP BY j.id ORDER BY j.first_seen_at DESC, j.id DESC LIMIT 50 OFFSET ");
     builder.push_bind(offset);
     let rows = builder
-        .build_query_as::<(
-            String,
-            String,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            i64,
-            Option<i64>,
-            String,
-            String,
-        )>()
+        .build()
         .fetch_all(&state.database)
         .await
         .map_err(|_| database_error())?;
 
-    Ok(rows
-        .into_iter()
-        .map(|row| JobListItem {
-            public_id: row.0,
-            title: row.1,
-            company: row.2,
-            description: row.3,
-            location: row.4,
-            seniority: row.5,
-            workplace: row.6,
-            employment_type: row.7,
-            country_code: row.8,
-            first_seen_at: row.9,
-            published_at: row.10,
-            source_names: row.11,
-            source_urls: row.12,
+    rows.iter()
+        .map(|row| -> Result<JobListItem, sqlx::Error> {
+            Ok(JobListItem {
+                public_id: row.try_get(0)?,
+                title: row.try_get(1)?,
+                company: row.try_get(2)?,
+                description: row.try_get(3)?,
+                location: row.try_get(4)?,
+                seniority: row.try_get(5)?,
+                workplace: row.try_get(6)?,
+                employment_type: row.try_get(7)?,
+                country_code: row.try_get(8)?,
+                first_seen_at: row.try_get(9)?,
+                published_at: row.try_get(10)?,
+                source_names: row.try_get(11)?,
+                source_urls: row.try_get(12)?,
+                match_score: row.try_get(13)?,
+                match_coverage: row.try_get(14)?,
+                match_classification: row.try_get(15)?,
+                match_incomplete: row.try_get::<i64, _>(16)? != 0,
+                match_eligibility: row.try_get(17)?,
+            })
         })
-        .collect())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| database_error())
 }
 
 fn normalize_seniority_filters(values: Vec<String>) -> Result<Vec<String>, IpcError> {
@@ -390,4 +408,21 @@ fn database_error() -> IpcError {
         message: "Não foi possível concluir a operação no banco local.",
         retryable: true,
     }
+}
+
+/// Explicação do matching de uma vaga: critérios, requisitos atendidos e
+/// ausentes, cobertura e motivos de análise incompleta.
+#[tauri::command]
+pub async fn get_job_match(
+    state: State<'_, AppState>,
+    public_id: String,
+) -> Result<Option<serde_json::Value>, IpcError> {
+    let public_id = public_id.trim();
+    if public_id.is_empty() || public_id.len() > 64 {
+        return Err(invalid_input("Vaga inválida."));
+    }
+    let _ = crate::matching::store::refresh_matches(&state).await;
+    crate::matching::store::match_detail(&state.database, public_id)
+        .await
+        .map_err(|_| database_error())
 }

@@ -22,7 +22,6 @@ use text::{contains_term, fold, role_tokens};
 pub const ALGORITHM_VERSION: u32 = 1;
 /// Abaixo desta cobertura o resultado é marcado "análise incompleta".
 pub const MIN_COVERAGE: u8 = 50;
-pub const DEFAULT_MIN_SCORE: u8 = 70;
 
 const SENIORITIES: &[&str] = &["internship", "trainee", "junior", "mid", "senior", "lead"];
 
@@ -79,7 +78,6 @@ pub enum Status {
     Met,
     Partial,
     Missing,
-    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -312,12 +310,11 @@ pub fn classification(score: u8) -> &'static str {
     }
 }
 
-fn status_score(status: Status) -> Option<u32> {
+fn status_score(status: Status) -> u32 {
     match status {
-        Status::Met => Some(100),
-        Status::Partial => Some(60),
-        Status::Missing => Some(0),
-        Status::Unknown => None,
+        Status::Met => 100,
+        Status::Partial => 60,
+        Status::Missing => 0,
     }
 }
 
@@ -361,7 +358,7 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
                 met += 1;
             }
             let weight = tier_weight(requirement.tier);
-            sum += weight * status_score(status).unwrap_or(0);
+            sum += weight * status_score(status);
             total += weight;
             results.push(RequirementResult {
                 kind: "skill",
@@ -421,7 +418,7 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
                     )),
                 });
                 (
-                    status_score(status).map(|value| value as u8),
+                    Some(status_score(status) as u8),
                     format!("Pede {years}+ anos; você tem {}.", describe_months(months)),
                 )
             }
@@ -559,7 +556,7 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
             },
         });
         (
-            status_score(status).map(|value| value as u8),
+            Some(status_score(status) as u8),
             match status {
                 Status::Met => "Exige ensino superior; você tem graduação concluída.".to_string(),
                 Status::Partial => {
@@ -598,7 +595,7 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
                 _ => Status::Missing,
             };
             let weight = tier_weight(requirement.tier);
-            sum += weight * status_score(status).unwrap_or(0);
+            sum += weight * status_score(status);
             total += weight;
             results.push(RequirementResult {
                 kind: "language",

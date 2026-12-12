@@ -2,7 +2,7 @@
 //! curta com a revisão esperada e devolvem o documento persistido.
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::domain::{
     validate_basics, validate_preferences, validate_section, JobPreferences, ProfileBasics,
@@ -186,6 +186,7 @@ async fn persist(
     let document = write_profile(state, expected_revision, write).await?;
     // Evento apenas invalida caches; o estado persistido é a fonte de verdade.
     let _ = app.emit(PROFILE_CHANGED_EVENT, document.revision);
+    schedule_match_refresh(app);
     Ok(document)
 }
 
@@ -320,4 +321,18 @@ pub async fn save_profile_bundle(
         Write::Bundle(Box::new(bundle)),
     )
     .await
+}
+
+/// Perfil mudou: recalcula a compatibilidade das vagas em segundo plano e
+/// avisa a lista. O salvamento não espera o recálculo.
+pub(crate) fn schedule_match_refresh(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        if let Ok(changed) = crate::matching::store::refresh_matches(&state).await {
+            if changed > 0 {
+                let _ = app.emit("jobs:changed", serde_json::json!({ "matches": changed }));
+            }
+        }
+    });
 }

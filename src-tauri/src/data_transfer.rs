@@ -239,6 +239,7 @@ pub async fn clear_profile(
 ) -> Result<RestoreResult, TransferIpcError> {
     let result = clear_profile_data(&state).await?;
     let _ = app.emit("profile:changed", serde_json::Value::Null);
+    crate::profile::commands::schedule_match_refresh(&app);
     Ok(result)
 }
 
