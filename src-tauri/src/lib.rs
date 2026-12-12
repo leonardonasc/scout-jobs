@@ -4,6 +4,7 @@ mod collection_commands;
 pub mod collectors;
 mod commands;
 mod data_transfer;
+mod matching;
 pub mod http_client;
 mod pipeline;
 mod profile;
