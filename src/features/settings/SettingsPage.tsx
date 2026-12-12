@@ -4,12 +4,14 @@ import {
   Check,
   DatabaseBackup,
   Download,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   cancelDataImport,
+  clearProfile,
   confirmDataImport,
   type DataCounts,
   exportData,
@@ -85,8 +87,26 @@ export function SettingsPage() {
     },
   });
 
-  const busy = exporter.isPending || inspector.isPending || restorer.isPending;
-  const error = exporter.error ?? inspector.error ?? restorer.error;
+  const [confirmClear, setConfirmClear] = useState(false);
+  const clearer = useMutation({
+    networkMode: "always",
+    mutationFn: clearProfile,
+    onSuccess: async () => {
+      setConfirmClear(false);
+      setNotice(
+        "Perfil apagado. Uma cópia de segurança foi guardada na pasta de recuperação do Scout.",
+      );
+      await queryClient.invalidateQueries();
+    },
+  });
+
+  const busy =
+    exporter.isPending ||
+    inspector.isPending ||
+    restorer.isPending ||
+    clearer.isPending;
+  const error =
+    exporter.error ?? inspector.error ?? restorer.error ?? clearer.error;
 
   function cancel() {
     if (pending) void cancelDataImport(pending.token);
@@ -234,6 +254,60 @@ export function SettingsPage() {
             </div>
           </section>
         )}
+      </section>
+
+      <section
+        className="diagnostic-card settings-card"
+        aria-labelledby={`${headingId}-clear`}
+      >
+        <div className="card-heading">
+          <div className="heading-icon">
+            <Trash2 size={15} />
+          </div>
+          <div>
+            <h2 id={`${headingId}-clear`}>Recomeçar o perfil</h2>
+            <p>
+              Apaga dados pessoais, experiências, projetos, competências,
+              formação, idiomas, direcionamentos e preferências. Vagas, fontes e
+              histórico continuam. Exporte antes se quiser guardar uma cópia.
+            </p>
+          </div>
+        </div>
+        <div className="settings-actions">
+          {confirmClear ? (
+            <>
+              <Button
+                className="secondary-button danger"
+                type="button"
+                disabled={busy}
+                onClick={() => clearer.mutate()}
+              >
+                {clearer.isPending ? "Apagando…" : "Sim, apagar meu perfil"}
+              </Button>
+              <Button
+                className="secondary-button"
+                type="button"
+                disabled={clearer.isPending}
+                onClick={() => setConfirmClear(false)}
+              >
+                Cancelar
+              </Button>
+            </>
+          ) : (
+            <Button
+              className="secondary-button"
+              type="button"
+              disabled={busy || pending !== null}
+              onClick={() => {
+                setNotice(null);
+                setConfirmClear(true);
+              }}
+            >
+              <Trash2 size={14} />
+              Apagar perfil…
+            </Button>
+          )}
+        </div>
       </section>
 
       <section className="diagnostic-card settings-card settings-planned">

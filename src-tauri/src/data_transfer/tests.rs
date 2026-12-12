@@ -427,3 +427,34 @@ async fn failed_restore_rolls_back_every_table() {
     assert_eq!(attached, 0);
     state.database.close().await;
 }
+
+#[tokio::test]
+async fn clearing_profile_keeps_jobs_and_a_safety_snapshot() {
+    let root = tempfile::tempdir().expect("root");
+    let state = start(root.path()).await;
+    seed(&state, "Pessoa Exemplo", &["Inglês", "Espanhol"]).await;
+    let result = clear_profile_data(&state).await.expect("clear");
+    assert_eq!(result.counts.profile_name, None);
+    assert_eq!((result.counts.languages, result.counts.experiences), (0, 0));
+    assert_eq!((result.counts.jobs, result.counts.sources), (1, 1));
+    let backup = root.path().join("recovery").join(&result.safety_backup);
+    let snapshot = open(&backup).await;
+    let languages: i64 = sqlx::query_scalar("SELECT count(*) FROM languages")
+        .fetch_one(&snapshot)
+        .await
+        .expect("snapshot languages");
+    snapshot.close().await;
+    assert_eq!(languages, 2, "safety snapshot keeps the old profile");
+
+    // O perfil volta a ser editável do zero (revisão esperada 0).
+    let basics = validate_basics(ProfileBasics {
+        full_name: "Novo Começo".into(),
+        ..ProfileBasics::default()
+    })
+    .expect("valid basics");
+    let document = write_profile(&state, 0, Write::Basics(Box::new(basics)))
+        .await
+        .expect("save after clear");
+    assert_eq!(document.basics.full_name, "Novo Começo");
+    state.database.close().await;
+}

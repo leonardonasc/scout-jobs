@@ -260,3 +260,8 @@ export function confirmDataImport(token: string) {
 export function cancelDataImport(token: string) {
   return invoke<void>("cancel_data_import", { token });
 }
+
+/** Apaga o perfil inteiro após snapshot de segurança; vagas e fontes ficam. */
+export function clearProfile() {
+  return invoke<RestoreResult>("clear_profile");
+}

@@ -1760,3 +1760,7 @@ h1 {
 .settings-page .settings-card p.settings-restore-warning > span {
   color: var(--foreground);
 }
+.settings-actions .secondary-button.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}

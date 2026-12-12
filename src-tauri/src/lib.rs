@@ -48,7 +48,8 @@ pub fn run() -> Result<(), tauri::Error> {
             data_transfer::export_data,
             data_transfer::inspect_data_import,
             data_transfer::confirm_data_import,
-            data_transfer::cancel_data_import
+            data_transfer::cancel_data_import,
+            data_transfer::clear_profile
         ])
         .run(tauri::generate_context!())
 }

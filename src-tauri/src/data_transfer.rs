@@ -230,6 +230,18 @@ pub async fn confirm_data_import(
     Ok(result)
 }
 
+/// Apaga o perfil inteiro (dados pessoais, seções e preferências) a pedido do
+/// usuário, depois de um snapshot de segurança. Vagas, fontes e histórico ficam.
+#[tauri::command]
+pub async fn clear_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RestoreResult, TransferIpcError> {
+    let result = clear_profile_data(&state).await?;
+    let _ = app.emit("profile:changed", serde_json::Value::Null);
+    Ok(result)
+}
+
 #[tauri::command]
 pub async fn cancel_data_import(
     state: State<'_, AppState>,
@@ -602,6 +614,39 @@ pub(crate) async fn apply_import(
     .await;
     remove_database_files(&pending.staging_path);
     outcome
+}
+
+/// Tabelas do perfil, filhos antes dos pais (há `ON DELETE RESTRICT` para `profiles`).
+/// O dicionário `skills` fica: só guarda nomes normalizados, sem vínculo pessoal.
+const PROFILE_TABLES: &[&str] = &[
+    "skill_evidence",
+    "experience_skills",
+    "project_skills",
+    "profile_skills",
+    "career_directions",
+    "job_preferences",
+    "experiences",
+    "projects",
+    "educations",
+    "certifications",
+    "languages",
+    "profiles",
+];
+
+pub(crate) async fn clear_profile_data(state: &AppState) -> Result<RestoreResult, TransferError> {
+    let _writer = state.writer.lock().await;
+    let safety_backup = safety_snapshot(state).await?;
+    let mut transaction = state.database.begin().await?;
+    for table in PROFILE_TABLES {
+        sqlx::query(&format!("DELETE FROM {}", quote(table)))
+            .execute(&mut *transaction)
+            .await?;
+    }
+    transaction.commit().await?;
+    Ok(RestoreResult {
+        counts: count_data(&state.database).await?,
+        safety_backup,
+    })
 }
 
 /// Snapshot validado do banco atual em `recovery/`, antes de qualquer troca.
