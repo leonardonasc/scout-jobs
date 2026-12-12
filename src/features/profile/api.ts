@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { toBundle } from "./saveModel.ts";
 
 export type Visibility = "visible" | "no_ai" | "private";
 export type Seniority =
@@ -192,6 +193,17 @@ export function saveProfile(
         section: write.section,
       });
   }
+}
+
+/** Grava de uma vez todas as alterações da tela (uma transação, uma revisão). */
+export function saveProfileBundle(
+  expectedRevision: number,
+  writes: readonly ProfileWrite[],
+): Promise<ProfileDocument> {
+  return invoke<ProfileDocument>("save_profile_bundle", {
+    expectedRevision,
+    bundle: toBundle(writes),
+  });
 }
 
 export type BasicsProposal = {

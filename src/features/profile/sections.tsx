@@ -76,6 +76,7 @@ import {
   type ProjectForm,
   preferencesToForm,
   projectToForm,
+  rebaseDraft,
   removeAt,
   replaceAt,
   SALARY_PERIOD_OPTIONS,
@@ -116,9 +117,16 @@ function useDraft<T>(initial: () => T) {
     draft,
     setDraft,
     dirty: !sameDraft(base, draft),
-    reset(next: T) {
+    /**
+     * Após salvar: a base vira o que ficou no banco. O rascunho só é trocado
+     * se não mudou desde o envio (autosave não apaga o que foi digitado
+     * enquanto a gravação acontecia).
+     */
+    reset(next: T, sent?: T) {
       setBase(next);
-      setDraft(next);
+      setDraft((current) =>
+        sent === undefined ? next : rebaseDraft(current, sent, next),
+      );
     },
     discard() {
       setDraft(base);
@@ -216,11 +224,12 @@ export function BasicsSection({ document, save, locked, patch }: SectionProps) {
       locked={locked}
       onDiscard={discard}
       onSubmit={async () => {
+        const sent = draft;
         const result = await save({
           kind: "basics",
-          basics: formToBasics(draft),
+          basics: formToBasics(sent),
         });
-        reset(basicsToForm(result.basics));
+        reset(basicsToForm(result.basics), sent);
       }}
       footerNote="Contato fica fora do contexto de IA por padrão e só é inserido no currículo."
     >
@@ -347,11 +356,12 @@ export function PreferencesSection({ document, save, locked }: SectionProps) {
       locked={locked}
       onDiscard={discard}
       onSubmit={async () => {
+        const sent = draft;
         const result = await save({
           kind: "preferences",
-          preferences: formToPreferences(draft),
+          preferences: formToPreferences(sent),
         });
-        reset(preferencesToForm(result.preferences));
+        reset(preferencesToForm(result.preferences), sent);
       }}
     >
       <div className="profile-grid">
@@ -501,8 +511,9 @@ function ListSection<F extends { key: string }>({
       onDiscard={discard}
       footerNote={footerNote}
       onSubmit={async () => {
-        const result = await save(toWrite(draft));
-        reset(fromDocument(result));
+        const sent = draft;
+        const result = await save(toWrite(sent));
+        reset(fromDocument(result), sent);
       }}
     >
       {draft.length === 0 && <p className="profile-empty">{emptyText}</p>}
@@ -1026,14 +1037,15 @@ export function SkillsSection({ document, save, locked, patch }: SectionProps) {
         discard();
       }}
       onSubmit={async () => {
+        const sent = draft;
         const result = await save({
           kind: "section",
           section: {
             kind: "skills",
-            items: draft.map((item, index) => formToSkill(item, index)),
+            items: sent.map((item, index) => formToSkill(item, index)),
           },
         });
-        reset(result.skills.map(skillToForm));
+        reset(result.skills.map(skillToForm), sent);
       }}
     >
       <div className="skill-entry wide">
