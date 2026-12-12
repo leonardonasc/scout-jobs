@@ -39,7 +39,9 @@ O instalador x64 é gerado em `src-tauri/target/release/bundle/nsis/`. Build do 
 - Antes de migration em banco existente, o aplicativo verifica cota/espaço, grava snapshot em staging, valida `PRAGMA integrity_check` e só então promove o arquivo em `recovery/`.
 - Se o bootstrap falhar, uma mensagem nativa orienta a preservar `%LOCALAPPDATA%\app.scout.jobs`. A restauração guiada e ferramentas completas de recuperação ficam para a Fase 9.
 
-Esta versão ainda não tem tray, coleta automática nem execução contínua ao fechar a janela (Fase 6); a coleta é manual por fonte. O fluxo manual de backup/restauração fica para a Fase 9.
+- Trocar de computador: em **Configurações → Backup dos dados**, "Exportar dados" grava um único arquivo `.scoutbackup` (perfil, vagas, fontes, filtros e histórico); no outro computador, "Importar dados" valida o arquivo, mostra um resumo comparando com os dados atuais e só substitui após confirmação, guardando antes um snapshot `recovery/pre-restore-*.db`.
+
+Esta versão ainda não tem tray, coleta automática nem execução contínua ao fechar a janela (Fase 6); a coleta é manual por fonte. Backups automáticos diários e recuperação guiada ficam para a Fase 9.
 
 ## Documentação do projeto
 
