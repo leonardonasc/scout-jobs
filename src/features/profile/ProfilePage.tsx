@@ -11,6 +11,12 @@ import {
   type ProfileWrite,
   saveProfile,
 } from "./api.ts";
+import { ImportPanel } from "./ImportPanel.tsx";
+import {
+  type ImportPatch,
+  type ImportReview,
+  reviewToPatch,
+} from "./importModel.ts";
 import {
   BasicsSection,
   CertificationsSection,
@@ -26,6 +32,7 @@ import {
 const PROFILE_QUERY_KEY = ["profile"] as const;
 
 const NAV_ITEMS = [
+  { id: "profile-import", label: "Importar dados" },
   { id: "profile-basics", label: "Dados pessoais" },
   { id: "profile-directions", label: "Direcionamentos" },
   { id: "profile-preferences", label: "Preferências" },
@@ -66,6 +73,14 @@ export function ProfilePage() {
   const [conflict, setConflict] = useState(false);
   const [externalChange, setExternalChange] = useState(false);
   const [listenerError, setListenerError] = useState(false);
+  // Patch de importação aceito na revisão; cada seção aplica uma vez por seq.
+  const [patch, setPatch] = useState<ImportPatch | null>(null);
+  const patchSeq = useRef(0);
+
+  const applyImport = useCallback((review: ImportReview) => {
+    patchSeq.current += 1;
+    setPatch(reviewToPatch(review, patchSeq.current));
+  }, []);
 
   useEffect(() => {
     if (profile.data && baseline === null) {
@@ -84,6 +99,8 @@ export function ProfilePage() {
     knownRevision.current = document.revision;
     setConflict(false);
     setExternalChange(false);
+    // Recarregar remonta as seções: o patch já aplicado não deve voltar.
+    setPatch(null);
     setBaseline((current) => ({
       document,
       loadKey: (current?.loadKey ?? 0) + 1,
@@ -202,51 +219,65 @@ export function ProfilePage() {
             </p>
           </nav>
           <div className="profile-sections" key={baseline.loadKey}>
+            <ImportPanel
+              document={latest}
+              locked={locked}
+              onApply={applyImport}
+            />
             <BasicsSection
               document={baseline.document}
               save={save}
               locked={locked}
+              patch={patch}
             />
             <DirectionsSection
               document={baseline.document}
               save={save}
               locked={locked}
+              patch={patch}
             />
             <PreferencesSection
               document={baseline.document}
               save={save}
               locked={locked}
+              patch={patch}
             />
             <ExperiencesSection
               document={baseline.document}
               save={save}
               locked={locked}
+              patch={patch}
             />
             <ProjectsSection
               document={baseline.document}
               save={save}
               locked={locked}
+              patch={patch}
             />
             <SkillsSection
               document={baseline.document}
               latest={latest}
               save={save}
               locked={locked}
+              patch={patch}
             />
             <EducationSection
               document={baseline.document}
               save={save}
               locked={locked}
+              patch={patch}
             />
             <CertificationsSection
               document={baseline.document}
               save={save}
               locked={locked}
+              patch={patch}
             />
             <LanguagesSection
               document={baseline.document}
               save={save}
               locked={locked}
+              patch={patch}
             />
           </div>
         </div>

@@ -10,7 +10,7 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type {
   Experience,
@@ -30,6 +30,15 @@ import {
   TextField,
   VisibilityField,
 } from "./fields.tsx";
+import {
+  applyCertificationPatch,
+  applyEducationPatch,
+  applyExperiencePatch,
+  applyLanguagePatch,
+  applyProjectPatch,
+  applySkillPatch,
+  type ImportPatch,
+} from "./importModel.ts";
 import {
   type CertificationForm,
   CONTRACT_OPTIONS,
@@ -84,7 +93,24 @@ type SectionProps = {
   document: ProfileDocument;
   save: SaveHandler;
   locked: boolean;
+  /** Itens de importação aceitos na revisão; entram só no rascunho. */
+  patch?: ImportPatch | null;
 };
+
+/** Aplica cada patch uma única vez (por `seq`) ao rascunho da seção. */
+function useImportPatch(
+  patch: ImportPatch | null | undefined,
+  apply: (patch: ImportPatch) => void,
+) {
+  const applied = useRef(0);
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
+  useEffect(() => {
+    if (!patch || patch.seq <= applied.current) return;
+    applied.current = patch.seq;
+    applyRef.current(patch);
+  }, [patch]);
+}
 
 function useDraft<T>(initial: () => T) {
   const [base, setBase] = useState(initial);
@@ -168,9 +194,12 @@ function formToBasics(form: BasicsForm): ProfileBasics {
   };
 }
 
-export function BasicsSection({ document, save, locked }: SectionProps) {
+export function BasicsSection({ document, save, locked, patch }: SectionProps) {
   const { draft, setDraft, dirty, reset, discard } = useDraft(() =>
     basicsToForm(document.basics),
+  );
+  useImportPatch(patch, (next) =>
+    setDraft((current) => ({ ...current, ...next.basics })),
   );
   const set = (patch: Partial<BasicsForm>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -455,6 +484,7 @@ type ListSectionProps<F extends { key: string }> = SectionProps & {
     index: number,
   ) => ReactNode;
   footerNote?: string;
+  applyPatch?: (items: F[], patch: ImportPatch) => F[];
 };
 
 function ListSection<F extends { key: string }>({
@@ -474,10 +504,15 @@ function ListSection<F extends { key: string }>({
   subtitle,
   renderItem,
   footerNote,
+  patch,
+  applyPatch,
 }: ListSectionProps<F>) {
   const { draft, setDraft, dirty, reset, discard } = useDraft(() =>
     fromDocument(document),
   );
+  useImportPatch(patch, (next) => {
+    if (applyPatch) setDraft((items) => applyPatch(items, next));
+  });
   return (
     <SectionCard
       id={id}
@@ -611,6 +646,7 @@ export function ExperiencesSection(props: SectionProps) {
         section: { kind: "experiences", items: items.map(formToExperience) },
       })}
       newItem={newExperience}
+      applyPatch={applyExperiencePatch}
       subtitle={(item) => [item.role, item.company].filter(Boolean).join(" · ")}
       footerNote="Experiências usadas como evidência de competência não podem ser removidas antes de remover a evidência."
       renderItem={(item, update) => (
@@ -713,6 +749,7 @@ export function ProjectsSection(props: SectionProps) {
         section: { kind: "projects", items: items.map(formToProject) },
       })}
       newItem={newProject}
+      applyPatch={applyProjectPatch}
       subtitle={(item) => item.name}
       renderItem={(item, update) => (
         <>
@@ -802,6 +839,7 @@ export function EducationSection(props: SectionProps) {
         },
       })}
       newItem={newEducation}
+      applyPatch={applyEducationPatch}
       subtitle={(item) =>
         [item.course, item.institution].filter(Boolean).join(" · ")
       }
@@ -882,6 +920,7 @@ export function CertificationsSection(props: SectionProps) {
         },
       })}
       newItem={newCertification}
+      applyPatch={applyCertificationPatch}
       subtitle={(item) => item.title}
       renderItem={(item, update) => (
         <>
@@ -942,6 +981,7 @@ export function LanguagesSection(props: SectionProps) {
         section: { kind: "languages", items: items.map(formToLanguage) },
       })}
       newItem={newLanguage}
+      applyPatch={applyLanguagePatch}
       subtitle={(item) => item.language}
       renderItem={(item, update) => (
         <>
@@ -1011,6 +1051,7 @@ export function SkillsSection(
         },
       })}
       newItem={newSkill}
+      applyPatch={applySkillPatch}
       subtitle={(item) => item.name}
       footerNote="Evidências só podem apontar para experiências e projetos já salvos."
       renderItem={(item, update) => (

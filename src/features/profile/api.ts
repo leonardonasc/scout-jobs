@@ -193,3 +193,66 @@ export function saveProfile(
       });
   }
 }
+
+export type BasicsProposal = {
+  fullName: string | null;
+  headline: string | null;
+  summary: string | null;
+  email: string | null;
+  phone: string | null;
+  city: string | null;
+  region: string | null;
+  linkedin: string | null;
+  github: string | null;
+  portfolio: string | null;
+  website: string | null;
+};
+
+export type ImportProposal = {
+  source: "resume" | "github";
+  basics: BasicsProposal;
+  experiences: Experience[];
+  projects: Project[];
+  educations: Education[];
+  certifications: Certification[];
+  languages: Language[];
+  skills: string[];
+  warnings: string[];
+  textPreview: string | null;
+};
+
+export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
+
+export function resumeKindOf(file: File): "pdf" | "docx" | null {
+  const name = file.name.toLowerCase();
+  if (name.endsWith(".pdf")) return "pdf";
+  if (name.endsWith(".docx")) return "docx";
+  return null;
+}
+
+/** Envia os bytes como corpo binário do IPC; o Rust valida tipo e limites. */
+export async function parseResumeImport(file: File): Promise<ImportProposal> {
+  const kind = resumeKindOf(file);
+  if (kind === null) {
+    throw {
+      code: "invalid_input",
+      message: "Escolha um arquivo .pdf ou .docx.",
+      retryable: false,
+    };
+  }
+  if (file.size === 0 || file.size > MAX_RESUME_BYTES) {
+    throw {
+      code: "invalid_input",
+      message: "Envie um arquivo de até 5 MB.",
+      retryable: false,
+    };
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  return invoke<ImportProposal>("parse_resume_import", bytes, {
+    headers: { "x-resume-kind": kind },
+  });
+}
+
+export function fetchGithubImport(login: string): Promise<ImportProposal> {
+  return invoke<ImportProposal>("fetch_github_import", { login });
+}

@@ -1286,6 +1286,101 @@ h1 {
 .profile-field input:disabled {
   opacity: 0.5;
 }
+.profile-import-sources {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.profile-import-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.profile-import-source > small,
+.profile-import-hint {
+  color: var(--subtle);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.profile-import-source .profile-field {
+  flex: 1;
+  min-width: 160px;
+}
+.profile-import-review {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.profile-import-review h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.profile-import-warnings {
+  margin: 0;
+  padding: 8px 10px 8px 26px;
+  border-radius: 5px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.profile-import-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--foreground);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.profile-import-review .profile-import-item input {
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  flex: none;
+}
+.profile-import-review .profile-import-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile-import-item strong {
+  font-weight: 600;
+}
+.profile-import-item small {
+  display: block;
+  color: var(--subtle);
+  font-size: 10px;
+}
+.profile-import-item small.profile-import-conflict {
+  color: #b45309;
+}
+.profile-import-item[data-locked] {
+  opacity: 0.6;
+}
+.profile-import-preview summary {
+  color: var(--muted);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.profile-import-preview pre {
+  max-height: 220px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--background);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.profile-import-review .profile-import-item input:focus-visible,
+.profile-import-preview summary:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 1px;
+}
 @media (max-width: 900px) {
   .profile-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -1297,5 +1392,8 @@ h1 {
   }
   .profile-privacy-note {
     display: none;
+  }
+  .profile-import-sources {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
