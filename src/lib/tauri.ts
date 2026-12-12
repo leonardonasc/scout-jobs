@@ -44,6 +44,42 @@ export type JobListItem = {
   publishedAt: number | null;
   sourceNames: string;
   sourceUrls: string;
+  matchScore: number | null;
+  matchCoverage: number | null;
+  matchClassification: string | null;
+  matchIncomplete: boolean;
+  matchEligibility: "eligible" | "ineligible" | "unknown" | null;
+};
+
+export type MatchCriterion = {
+  key: string;
+  label: string;
+  weight: number;
+  score: number | null;
+  detail: string;
+};
+
+export type MatchRequirement = {
+  kind: string;
+  name: string;
+  tier: "required" | "desired";
+  status: "met" | "partial" | "missing";
+  evidence: string | null;
+};
+
+/** Explicação completa do matching determinístico de uma vaga. */
+export type MatchDetail = {
+  score: number | null;
+  coverage: number;
+  classification: string | null;
+  eligibility: "eligible" | "ineligible" | "unknown";
+  eligibilityReasons: string[];
+  incomplete: boolean;
+  incompleteReasons: string[];
+  criteria: MatchCriterion[];
+  requirements: MatchRequirement[];
+  algorithmVersion: number;
+  dictionaryVersion: number;
 };
 
 export type ValidationPreview = {
@@ -80,7 +116,16 @@ export type ScanHistoryItem = {
   errorMessage: string | null;
 };
 
-export type JobDetail = Omit<JobListItem, "sourceNames" | "sourceUrls"> & {
+export type JobDetail = Omit<
+  JobListItem,
+  | "sourceNames"
+  | "sourceUrls"
+  | "matchScore"
+  | "matchCoverage"
+  | "matchClassification"
+  | "matchIncomplete"
+  | "matchEligibility"
+> & {
   countryCode: string | null;
   lastSeenAt: number;
   sources: {
@@ -146,6 +191,7 @@ export function listJobs(
   seniorities: string[],
   workplace: string,
   location: string,
+  minScore: number,
 ): Promise<JobListItem[]> {
   return invoke<JobListItem[]>("list_jobs", {
     query,
@@ -153,7 +199,12 @@ export function listJobs(
     seniorities,
     workplace: workplace || null,
     location,
+    minScore,
   });
+}
+
+export function getJobMatch(publicId: string): Promise<MatchDetail | null> {
+  return invoke<MatchDetail | null>("get_job_match", { publicId });
 }
 
 export function saveSourceFilters(

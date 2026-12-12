@@ -17,3 +17,13 @@ Padrão: esconder vagas com score < 70; filtro de compatibilidade mínima (%) aj
 
 ## Cache e tendências
 Chave job_hash + profile_revision + matching_config_version + dictionary_version + algorithm_version + direction. Perfil/alteração de vaga/regra agenda recálculo deduplicado; resultados stale sinalizados até concluir. Matching puro testável sem banco/Tauri. Radar de estudos: frequência por vaga única, peso de obrigatórios, nível atual, período/cargo/senioridade/modalidade, tamanho de amostra e filtros. Não extrapolar para mercado inteiro; contar por vaga, não ocorrências de palavras.
+
+## Implementado (Fase 4, primeira entrega)
+Módulo `src-tauri/src/matching/`: `text` (normalização e termos inteiros com símbolos: C++, C#, Node.js, .NET; "js" dentro de "node.js" não conta), `dictionary` (versão 1, ~75 competências com aliases; React Native não conta como React), `extract` (requisitos por seção: Requisitos → obrigatório, Diferenciais/Responsabilidades → desejável, Benefícios/Sobre ignorados; texto sem seções só gera desejáveis; competências do título contam como obrigatórias; anos de experiência só em linhas obrigatórias que falam de experiência, 1–15; formação superior; inglês/espanhol com nível), `mod` (critérios, pesos, cobertura, elegibilidade, motivos de análise incompleta) e `store` (cache).
+- Ausência de dado não penaliza: critério sem informação na vaga ou no perfil (sem competências, sem formação, sem idiomas) fica fora da cobertura e vira motivo de "análise incompleta".
+- Experiência profissional: períodos sobrepostos são unidos; projetos comprovam competências, mas não somam anos.
+- Elegibilidade: termos de exclusão das preferências na vaga → "Fora das preferências" (escondida quando há corte; visível em "Mostrar todas").
+- Cache `job_matches` (migration 0005): chave = SHA-256 de versões do algoritmo/dicionário, pesos, fatos normalizados do perfil (inclui o mês corrente, que muda a experiência) e campos/hash de conteúdo da vaga. Não usa a revisão do perfil (pode se repetir após "Recomeçar o perfil"). É descartável: recalculado sob demanda.
+- Recálculo: antes de `list_jobs`/`get_job_match` (só itens desatualizados), após salvar o perfil e "Recomeçar o perfil" (em segundo plano, emite `jobs:changed`) e após cada coleta. Um recálculo por vez.
+- Tela de Vagas: nota e classificação no cartão, selos "Análise incompleta" e "Fora das preferências", filtro "Compatibilidade mínima" (0/50/60/70/80/90, padrão 70, salvo em `localStorage` `scout-min-score`), painel com critérios, requisitos obrigatórios/desejáveis atendidos ou ausentes e de onde vem a evidência.
+- Ainda não feito nesta entrega: direcionamento por vaga (`direction`), radar de estudos, FTS.
