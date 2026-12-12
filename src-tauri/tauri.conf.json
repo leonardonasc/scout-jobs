@@ -10,7 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "Scout", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 640, "center": true }],
+    "windows": [{ "label": "main", "title": "Scout", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 640, "center": true, "dragDropEnabled": false }],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self'; font-src 'self' data:"
     }

@@ -53,6 +53,7 @@ export function ImportPanel({
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [review, setReview] = useState<ImportReview | null>(null);
   const [login, setLogin] = useState("");
+  const [dragOver, setDragOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const loginId = useId();
   const busy = status.kind === "busy";
@@ -146,7 +147,22 @@ export function ImportPanel({
       </div>
       <div className="profile-form">
         <div className="profile-import-sources">
-          <div className="profile-import-source">
+          <fieldset
+            className="profile-import-source profile-import-drop"
+            data-over={dragOver || undefined}
+            onDragOver={(event) => {
+              if (busy || locked) return;
+              event.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragOver(false);
+              if (!busy && !locked) chooseFile(event.dataTransfer.files[0]);
+            }}
+          >
+            <legend className="sr-only">Currículo em PDF ou DOCX</legend>
             <input
               ref={fileInput}
               className="sr-only"
@@ -166,10 +182,10 @@ export function ImportPanel({
               Escolher currículo
             </Button>
             <small>
-              PDF com texto ou DOCX, até{" "}
-              {Math.round(MAX_RESUME_BYTES / 1024 / 1024)} MB.
+              ou arraste o arquivo para cá · PDF com texto ou DOCX, até{" "}
+              {Math.round(MAX_RESUME_BYTES / 1024 / 1024)} MB
             </small>
-          </div>
+          </fieldset>
           <form className="profile-import-source" onSubmit={searchGithub}>
             <label className="profile-field" htmlFor={loginId}>
               Usuário ou URL do GitHub

@@ -86,6 +86,55 @@ function useDraftRegistry() {
   return { registry, entries, dirtyIds: ordered };
 }
 
+/** Seção visível no momento, para destacar a navegação lateral. */
+function useActiveSection(ready: boolean) {
+  const [active, setActive] = useState<string>(NAV_ITEMS[0].id);
+  useEffect(() => {
+    if (!ready || typeof IntersectionObserver === "undefined") return;
+    const visible = new Map<string, number>();
+    const observer = new IntersectionObserver(
+      (records) => {
+        for (const record of records) {
+          visible.set(
+            record.target.id,
+            record.isIntersecting ? record.intersectionRatio : 0,
+          );
+        }
+        const first = NAV_ITEMS.find((item) => (visible.get(item.id) ?? 0) > 0);
+        if (first) setActive(first.id);
+      },
+      { rootMargin: "-10% 0px -55% 0px", threshold: [0, 0.01, 0.25] },
+    );
+    for (const item of NAV_ITEMS) {
+      const element = document.getElementById(item.id);
+      if (element) observer.observe(element);
+    }
+    return () => observer.disconnect();
+  }, [ready]);
+  return active;
+}
+
+function sectionCount(document: ProfileDocument, id: string): number | null {
+  switch (id) {
+    case "profile-directions":
+      return document.directions.length;
+    case "profile-experiences":
+      return document.experiences.length;
+    case "profile-projects":
+      return document.projects.length;
+    case "profile-skills":
+      return document.skills.length;
+    case "profile-education":
+      return document.educations.length;
+    case "profile-certifications":
+      return document.certifications.length;
+    case "profile-languages":
+      return document.languages.length;
+    default:
+      return null;
+  }
+}
+
 function useLeaveGuards(dirty: boolean) {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -250,6 +299,7 @@ export function ProfilePage() {
   const latest = profile.data ?? baseline?.document;
   const locked = saving || conflict;
   const pending = dirtyIds.length;
+  const activeSection = useActiveSection(baseline !== null);
   const titles = dirtyIds
     .map((id) => NAV_ITEMS.find((item) => item.id === id)?.label)
     .filter(Boolean)
@@ -322,11 +372,33 @@ export function ProfilePage() {
         {baseline && latest && (
           <div className="profile-layout">
             <nav className="profile-nav" aria-label="Seções do perfil">
-              {NAV_ITEMS.map((item) => (
-                <a key={item.id} href={`#${item.id}`}>
-                  {item.label}
-                </a>
-              ))}
+              {NAV_ITEMS.map((item) => {
+                const count = sectionCount(latest, item.id);
+                const unsaved = dirtyIds.includes(item.id);
+                return (
+                  <a
+                    key={item.id}
+                    href={`#${item.id}`}
+                    className={item.id === activeSection ? "active" : undefined}
+                    aria-current={
+                      item.id === activeSection ? "location" : undefined
+                    }
+                  >
+                    <span>{item.label}</span>
+                    {unsaved && (
+                      <span
+                        className="profile-nav-dirty"
+                        title="Alterações não salvas"
+                      >
+                        <span className="sr-only">(não salvo)</span>
+                      </span>
+                    )}
+                    {count !== null && (
+                      <span className="profile-nav-count">{count}</span>
+                    )}
+                  </a>
+                );
+              })}
               <p className="profile-privacy-note">
                 <ShieldCheck size={13} />
                 <span>

@@ -6,7 +6,10 @@ import {
 } from "@tanstack/react-router";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
 import { JobsPage } from "./features/jobs/JobsPage";
-import { PlaceholderPage } from "./features/placeholders/PlaceholderPage";
+import {
+  PLANNED,
+  PlaceholderPage,
+} from "./features/placeholders/PlaceholderPage";
 import { ProfilePage } from "./features/profile/ProfilePage";
 import { SourcesPage } from "./features/sources/SourcesPage";
 import { AppShell } from "./shell/AppShell";
@@ -22,7 +25,7 @@ const rootRoute = createRootRoute({
 const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: () => <PlaceholderPage title="Visão geral" />,
+  component: () => <PlaceholderPage screen={PLANNED.overview} />,
 });
 const jobsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -32,17 +35,17 @@ const jobsRoute = createRoute({
 const applicationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/applications",
-  component: () => <PlaceholderPage title="Candidaturas" />,
+  component: () => <PlaceholderPage screen={PLANNED.applications} />,
 });
 const resumesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/resumes",
-  component: () => <PlaceholderPage title="Currículos" />,
+  component: () => <PlaceholderPage screen={PLANNED.resumes} />,
 });
 const calendarRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/calendar",
-  component: () => <PlaceholderPage title="Agenda" />,
+  component: () => <PlaceholderPage screen={PLANNED.calendar} />,
 });
 const profileRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -52,7 +55,7 @@ const profileRoute = createRoute({
 const radarRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/radar",
-  component: () => <PlaceholderPage title="Radar de estudos" />,
+  component: () => <PlaceholderPage screen={PLANNED.radar} />,
 });
 const sourcesRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -62,12 +65,12 @@ const sourcesRoute = createRoute({
 const activityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/activity",
-  component: () => <PlaceholderPage title="Atividade" />,
+  component: () => <PlaceholderPage screen={PLANNED.activity} />,
 });
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
-  component: () => <PlaceholderPage title="Configurações" />,
+  component: () => <PlaceholderPage screen={PLANNED.settings} />,
 });
 const diagnosticsRoute = createRoute({
   getParentRoute: () => rootRoute,

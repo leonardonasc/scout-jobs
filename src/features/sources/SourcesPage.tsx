@@ -382,7 +382,11 @@ export function SourcesPage() {
                       ? "Validada · inativa"
                       : source.status === "active"
                         ? "Ativa"
-                        : source.status}
+                        : source.status === "error"
+                          ? "Com erro"
+                          : source.status === "paused"
+                            ? "Pausada"
+                            : source.status}
                 </span>
               </div>
               {source.status !== "active" && (
@@ -601,13 +605,13 @@ export function SourcesPage() {
               <strong>{item.sourceName}</strong>
               <span>
                 {timestamp(item.startedAt)} · {item.pagesScanned} página(s) ·{" "}
-                {item.state}
+                {SCAN_STATE_LABEL[item.state] ?? item.state}
               </span>
             </div>
             {item.errorMessage ? (
               <span className="scan-error-text">{item.errorMessage}</span>
             ) : (
-              <span>{item.countsJson}</span>
+              <span>{formatCounts(item.countsJson)}</span>
             )}
           </div>
         ))}
@@ -618,4 +622,31 @@ export function SourcesPage() {
       </p>
     </div>
   );
+}
+
+const SCAN_STATE_LABEL: Record<string, string> = {
+  succeeded: "concluída",
+  partial: "parcial",
+  failed: "falhou",
+  running: "em andamento",
+  cancelled: "cancelada",
+};
+
+/** Contagens gravadas como JSON pelo backend, em texto legível. */
+function formatCounts(countsJson: string): string {
+  try {
+    const counts = JSON.parse(countsJson) as Record<string, unknown>;
+    const value = (key: string) =>
+      typeof counts[key] === "number" ? (counts[key] as number) : 0;
+    const parts = [
+      `${value("inserted")} nova(s)`,
+      `${value("updated")} atualizada(s)`,
+      `${value("ignored")} fora dos filtros`,
+    ];
+    const warnings = value("locationWarnings");
+    if (warnings > 0) parts.push(`${warnings} aviso(s) de local`);
+    return parts.join(" · ");
+  } catch {
+    return "Sem contagens";
+  }
 }
