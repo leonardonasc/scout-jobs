@@ -12,7 +12,7 @@ Greenhouse Job Board API, Lever Postings API e Ashby public job board API são p
 - Lever guarda `createdAt`, compromisso, modalidade, país e locais estruturados quando presentes. Ashby guarda `publishedAt`, tipo de emprego, modalidade, endereço e locais secundários. A ausência desses campos permanece desconhecida.
 - As respostas públicas desses feeds não confirmam o nome da empresa. O Scout mantém a empresa desconhecida; o slug do board e o título não são usados como substitutos.
 - A conversão de HTML usa parser HTML e remove nós de script, estilo, template e noscript; conteúdo puro permanece texto, com parágrafos preservados.
-- Identificadores repetidos ou limites agregados de bytes encerram a coleta como parcial. Respostas 429 guardam `Retry-After` como `next_run_at`, impedindo retry manual antes do prazo.
+- Identificadores repetidos ou limites agregados de bytes encerram a coleta como parcial. Respostas 429/503 com `Retry-After` persistem o prazo em `next_run_at` sem retry em memória, impedindo retry manual antes do prazo. URLs Lever global e EU mantêm hosts canônicos distintos para evitar deduplicação entre namespaces sem evidência de identidade compartilhada.
 - Senioridades selecionadas na configuração da fonte são combinadas por OR; os demais filtros de coleta continuam combinados por AND. Lista vazia significa todas as senioridades. O filtro de visualização da tela Vagas é independente e usa a mesma semântica.
 
 ## Configuração

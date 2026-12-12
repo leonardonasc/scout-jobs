@@ -44,14 +44,8 @@ pub fn canonical_job_url(value: &str) -> Option<String> {
     }
     let path_without_trailing_slash = url.path().trim_end_matches('/').to_owned();
     url.set_path(&path_without_trailing_slash);
-    match host.as_str() {
-        "job-boards.greenhouse.io" => {
-            url.set_host(Some("boards.greenhouse.io")).ok()?;
-        }
-        "jobs.eu.lever.co" => {
-            url.set_host(Some("jobs.lever.co")).ok()?;
-        }
-        _ => {}
+    if host.as_str() == "job-boards.greenhouse.io" {
+        url.set_host(Some("boards.greenhouse.io")).ok()?;
     }
     url.set_fragment(None);
     let filtered = url
@@ -305,6 +299,10 @@ mod tests {
         );
         assert_eq!(
             canonical_job_url("https://jobs.eu.lever.co/acme/10000000-0000-0000-0000-000000000031"),
+            Some("https://jobs.eu.lever.co/acme/10000000-0000-0000-0000-000000000031".into())
+        );
+        assert_eq!(
+            canonical_job_url("https://jobs.lever.co/acme/10000000-0000-0000-0000-000000000031"),
             Some("https://jobs.lever.co/acme/10000000-0000-0000-0000-000000000031".into())
         );
     }
@@ -386,6 +384,53 @@ mod tests {
         assert_eq!(job_count, 1);
         assert_eq!(origin_count, 2, "source IDs: {greenhouse_id}, {lever_id}");
         assert_eq!(distinct_jobs, 1);
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn lever_eu_and_global_postings_remain_distinct_jobs() {
+        let pool = test_database().await;
+        let global_source: i64 = sqlx::query_scalar(
+            "INSERT INTO job_sources (name, url, adapter, created_at, updated_at) VALUES ('Lever global', 'https://jobs.lever.co/acme', 'lever', 1, 1) RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("global Lever source");
+        let eu_source: i64 = sqlx::query_scalar(
+            "INSERT INTO job_sources (name, url, adapter, created_at, updated_at) VALUES ('Lever EU', 'https://jobs.eu.lever.co/acme', 'lever', 1, 1) RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("EU Lever source");
+        let urls = [
+            "https://jobs.lever.co/acme/10000000-0000-0000-0000-000000000031",
+            "https://jobs.eu.lever.co/acme/10000000-0000-0000-0000-000000000031",
+        ];
+
+        for (source_id, url) in [global_source, eu_source].into_iter().zip(urls) {
+            let result = CollectionResult {
+                jobs: vec![job(url)],
+                complete: true,
+                pages_scanned: 1,
+            };
+            let mut tx = pool.begin().await.expect("transaction");
+            let counts = persist_collection(&mut tx, source_id, 1, 1, &result, &filter(), 100)
+                .await
+                .expect("persist Lever posting");
+            tx.commit().await.expect("commit");
+            assert_eq!(counts.inserted, 1);
+        }
+
+        let job_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM jobs")
+            .fetch_one(&pool)
+            .await
+            .expect("job count");
+        let origin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM job_source_entries")
+            .fetch_one(&pool)
+            .await
+            .expect("origin count");
+        assert_eq!(job_count, 2);
+        assert_eq!(origin_count, 2);
         pool.close().await;
     }
 

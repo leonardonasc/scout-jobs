@@ -482,6 +482,12 @@ pub(crate) async fn fetch_greenhouse(
             return Err(CollectorError::AccessDenied);
         }
         if response.status == StatusCode::TOO_MANY_REQUESTS {
+            if response
+                .retry_after
+                .is_some_and(|delay| delay > Duration::ZERO)
+            {
+                return Err(rate_limited_error(response.retry_after));
+            }
             if attempt < 3 {
                 if response
                     .retry_after
@@ -495,6 +501,12 @@ pub(crate) async fn fetch_greenhouse(
             return Err(rate_limited_error(response.retry_after));
         }
         if response.status.is_server_error() {
+            if response
+                .retry_after
+                .is_some_and(|delay| delay > Duration::ZERO)
+            {
+                return Err(retry_deferred_error(response.retry_after));
+            }
             if attempt < 3 {
                 if response
                     .retry_after
@@ -622,6 +634,12 @@ async fn fetch_with_retries(
             return Err(CollectorError::AccessDenied);
         }
         if response.status == StatusCode::TOO_MANY_REQUESTS {
+            if response
+                .retry_after
+                .is_some_and(|delay| delay > Duration::ZERO)
+            {
+                return Err(rate_limited_error(response.retry_after));
+            }
             if attempt < 3 {
                 if response
                     .retry_after
@@ -635,6 +653,12 @@ async fn fetch_with_retries(
             return Err(rate_limited_error(response.retry_after));
         }
         if response.status.is_server_error() {
+            if response
+                .retry_after
+                .is_some_and(|delay| delay > Duration::ZERO)
+            {
+                return Err(retry_deferred_error(response.retry_after));
+            }
             if attempt < 3 {
                 if response
                     .retry_after
@@ -1422,6 +1446,43 @@ mod tests {
                 retry_after_seconds: 45
             })
         );
+    }
+
+    #[tokio::test]
+    async fn short_retry_after_is_deferred_without_an_in_memory_retry() {
+        for (status, expected) in [
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                CollectorError::RateLimited {
+                    retry_after_seconds: 20,
+                },
+            ),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                CollectorError::RetryDeferred {
+                    retry_after_seconds: 20,
+                },
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/v0/postings/acme"))
+                .and(query_param("mode", "json"))
+                .and(query_param("skip", "0"))
+                .and(query_param("limit", "100"))
+                .respond_with(
+                    ResponseTemplate::new(status.as_u16()).insert_header("retry-after", "20"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            let transport = MockServerTransport {
+                client: reqwest::Client::new(),
+                endpoint: server.uri(),
+            };
+
+            assert_eq!(fetch_lever("acme", false, &transport).await, Err(expected));
+        }
     }
 
     #[tokio::test]
