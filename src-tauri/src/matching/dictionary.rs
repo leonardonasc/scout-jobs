@@ -2,7 +2,7 @@
 //! Aliases são equivalentes; relação entre tecnologias diferentes não é
 //! tratada como domínio (MATCHING.md).
 
-use super::text::{contains_term, fold};
+use super::text::{find_term, fold};
 
 /// Muda sempre que entradas ou aliases mudam: invalida o cache de matches.
 pub const DICTIONARY_VERSION: u32 = 1;
@@ -14,97 +14,352 @@ pub struct Entry {
 
 /// Aliases em minúsculas, sem acento. O primeiro alias é a forma canônica.
 pub const ENTRIES: &[Entry] = &[
-    Entry { name: "JavaScript", aliases: &["javascript", "js", "ecmascript", "es6"] },
-    Entry { name: "TypeScript", aliases: &["typescript", "ts"] },
-    Entry { name: "React", aliases: &["react", "react.js", "reactjs"] },
-    Entry { name: "React Native", aliases: &["react native", "react-native"] },
-    Entry { name: "Next.js", aliases: &["next.js", "nextjs", "next js"] },
-    Entry { name: "Vue.js", aliases: &["vue", "vue.js", "vuejs"] },
-    Entry { name: "Nuxt", aliases: &["nuxt", "nuxt.js", "nuxtjs"] },
-    Entry { name: "Angular", aliases: &["angular", "angularjs"] },
-    Entry { name: "Svelte", aliases: &["svelte", "sveltekit"] },
-    Entry { name: "HTML", aliases: &["html", "html5"] },
-    Entry { name: "CSS", aliases: &["css", "css3"] },
-    Entry { name: "Sass", aliases: &["sass", "scss"] },
-    Entry { name: "Tailwind CSS", aliases: &["tailwind", "tailwindcss", "tailwind css"] },
-    Entry { name: "Redux", aliases: &["redux"] },
-    Entry { name: "Node.js", aliases: &["node.js", "nodejs", "node js", "node"] },
-    Entry { name: "Express", aliases: &["express", "express.js", "expressjs"] },
-    Entry { name: "NestJS", aliases: &["nestjs", "nest.js", "nest js"] },
-    Entry { name: "Deno", aliases: &["deno"] },
-    Entry { name: "Python", aliases: &["python"] },
-    Entry { name: "Django", aliases: &["django"] },
-    Entry { name: "Flask", aliases: &["flask"] },
-    Entry { name: "FastAPI", aliases: &["fastapi"] },
-    Entry { name: "Java", aliases: &["java"] },
-    Entry { name: "Spring", aliases: &["spring", "spring boot", "springboot"] },
-    Entry { name: "Kotlin", aliases: &["kotlin"] },
-    Entry { name: "Scala", aliases: &["scala"] },
-    Entry { name: "C#", aliases: &["c#", "csharp"] },
-    Entry { name: ".NET", aliases: &[".net", "dotnet", "asp.net", ".net core"] },
-    Entry { name: "C++", aliases: &["c++", "cpp"] },
-    Entry { name: "Go", aliases: &["golang"] },
-    Entry { name: "Rust", aliases: &["rust"] },
-    Entry { name: "PHP", aliases: &["php"] },
-    Entry { name: "Laravel", aliases: &["laravel"] },
-    Entry { name: "Ruby", aliases: &["ruby"] },
-    Entry { name: "Ruby on Rails", aliases: &["rails", "ruby on rails"] },
-    Entry { name: "Elixir", aliases: &["elixir"] },
-    Entry { name: "Swift", aliases: &["swift"] },
-    Entry { name: "Flutter", aliases: &["flutter"] },
-    Entry { name: "Dart", aliases: &["dart"] },
-    Entry { name: "SQL", aliases: &["sql"] },
-    Entry { name: "PostgreSQL", aliases: &["postgresql", "postgres"] },
-    Entry { name: "MySQL", aliases: &["mysql"] },
-    Entry { name: "SQL Server", aliases: &["sql server", "mssql"] },
-    Entry { name: "Oracle", aliases: &["oracle"] },
-    Entry { name: "SQLite", aliases: &["sqlite"] },
-    Entry { name: "MongoDB", aliases: &["mongodb", "mongo"] },
-    Entry { name: "Redis", aliases: &["redis"] },
-    Entry { name: "Elasticsearch", aliases: &["elasticsearch", "elastic search"] },
-    Entry { name: "Kafka", aliases: &["kafka"] },
-    Entry { name: "RabbitMQ", aliases: &["rabbitmq"] },
-    Entry { name: "GraphQL", aliases: &["graphql"] },
-    Entry { name: "REST", aliases: &["restful", "api rest", "apis rest", "rest api", "rest apis", "apis restful"] },
-    Entry { name: "gRPC", aliases: &["grpc"] },
-    Entry { name: "Docker", aliases: &["docker"] },
-    Entry { name: "Kubernetes", aliases: &["kubernetes", "k8s"] },
-    Entry { name: "Terraform", aliases: &["terraform"] },
-    Entry { name: "AWS", aliases: &["aws", "amazon web services"] },
-    Entry { name: "Azure", aliases: &["azure"] },
-    Entry { name: "Google Cloud", aliases: &["gcp", "google cloud"] },
-    Entry { name: "Linux", aliases: &["linux"] },
-    Entry { name: "Git", aliases: &["git"] },
-    Entry { name: "CI/CD", aliases: &["ci/cd", "ci cd", "github actions", "gitlab ci", "jenkins"] },
-    Entry { name: "Jest", aliases: &["jest"] },
-    Entry { name: "Cypress", aliases: &["cypress"] },
-    Entry { name: "Playwright", aliases: &["playwright"] },
-    Entry { name: "Testes automatizados", aliases: &["testes automatizados", "automated tests", "automated testing", "tdd", "testes unitarios", "unit tests", "unit testing"] },
-    Entry { name: "Microsserviços", aliases: &["microsservicos", "microservicos", "microservices"] },
-    Entry { name: "Figma", aliases: &["figma"] },
-    Entry { name: "Power BI", aliases: &["power bi", "powerbi"] },
-    Entry { name: "Pandas", aliases: &["pandas"] },
-    Entry { name: "Spark", aliases: &["spark", "pyspark"] },
-    Entry { name: "Machine Learning", aliases: &["machine learning", "aprendizado de maquina"] },
-    Entry { name: "Scrum", aliases: &["scrum"] },
-    Entry { name: "Kanban", aliases: &["kanban"] },
-    Entry { name: "Tauri", aliases: &["tauri"] },
-    Entry { name: "Electron", aliases: &["electron"] },
+    Entry {
+        name: "JavaScript",
+        aliases: &["javascript", "js", "ecmascript", "es6"],
+    },
+    Entry {
+        name: "TypeScript",
+        aliases: &["typescript", "ts"],
+    },
+    Entry {
+        name: "React",
+        aliases: &["react", "react.js", "reactjs"],
+    },
+    Entry {
+        name: "React Native",
+        aliases: &["react native", "react-native"],
+    },
+    Entry {
+        name: "Next.js",
+        aliases: &["next.js", "nextjs", "next js"],
+    },
+    Entry {
+        name: "Vue.js",
+        aliases: &["vue", "vue.js", "vuejs"],
+    },
+    Entry {
+        name: "Nuxt",
+        aliases: &["nuxt", "nuxt.js", "nuxtjs"],
+    },
+    Entry {
+        name: "Angular",
+        aliases: &["angular", "angularjs"],
+    },
+    Entry {
+        name: "Svelte",
+        aliases: &["svelte", "sveltekit"],
+    },
+    Entry {
+        name: "HTML",
+        aliases: &["html", "html5"],
+    },
+    Entry {
+        name: "CSS",
+        aliases: &["css", "css3"],
+    },
+    Entry {
+        name: "Sass",
+        aliases: &["sass", "scss"],
+    },
+    Entry {
+        name: "Tailwind CSS",
+        aliases: &["tailwind", "tailwindcss", "tailwind css"],
+    },
+    Entry {
+        name: "Redux",
+        aliases: &["redux"],
+    },
+    Entry {
+        name: "Node.js",
+        aliases: &["node.js", "nodejs", "node js", "node"],
+    },
+    Entry {
+        name: "Express",
+        aliases: &["express", "express.js", "expressjs"],
+    },
+    Entry {
+        name: "NestJS",
+        aliases: &["nestjs", "nest.js", "nest js"],
+    },
+    Entry {
+        name: "Deno",
+        aliases: &["deno"],
+    },
+    Entry {
+        name: "Python",
+        aliases: &["python"],
+    },
+    Entry {
+        name: "Django",
+        aliases: &["django"],
+    },
+    Entry {
+        name: "Flask",
+        aliases: &["flask"],
+    },
+    Entry {
+        name: "FastAPI",
+        aliases: &["fastapi"],
+    },
+    Entry {
+        name: "Java",
+        aliases: &["java"],
+    },
+    Entry {
+        name: "Spring",
+        aliases: &["spring", "spring boot", "springboot"],
+    },
+    Entry {
+        name: "Kotlin",
+        aliases: &["kotlin"],
+    },
+    Entry {
+        name: "Scala",
+        aliases: &["scala"],
+    },
+    Entry {
+        name: "C#",
+        aliases: &["c#", "csharp"],
+    },
+    Entry {
+        name: ".NET",
+        aliases: &[".net", "dotnet", "asp.net", ".net core"],
+    },
+    Entry {
+        name: "C++",
+        aliases: &["c++", "cpp"],
+    },
+    Entry {
+        name: "Go",
+        aliases: &["golang"],
+    },
+    Entry {
+        name: "Rust",
+        aliases: &["rust"],
+    },
+    Entry {
+        name: "PHP",
+        aliases: &["php"],
+    },
+    Entry {
+        name: "Laravel",
+        aliases: &["laravel"],
+    },
+    Entry {
+        name: "Ruby",
+        aliases: &["ruby"],
+    },
+    Entry {
+        name: "Ruby on Rails",
+        aliases: &["rails", "ruby on rails"],
+    },
+    Entry {
+        name: "Elixir",
+        aliases: &["elixir"],
+    },
+    Entry {
+        name: "Swift",
+        aliases: &["swift"],
+    },
+    Entry {
+        name: "Flutter",
+        aliases: &["flutter"],
+    },
+    Entry {
+        name: "Dart",
+        aliases: &["dart"],
+    },
+    Entry {
+        name: "SQL",
+        aliases: &["sql"],
+    },
+    Entry {
+        name: "PostgreSQL",
+        aliases: &["postgresql", "postgres"],
+    },
+    Entry {
+        name: "MySQL",
+        aliases: &["mysql"],
+    },
+    Entry {
+        name: "SQL Server",
+        aliases: &["sql server", "mssql"],
+    },
+    Entry {
+        name: "Oracle",
+        aliases: &["oracle"],
+    },
+    Entry {
+        name: "SQLite",
+        aliases: &["sqlite"],
+    },
+    Entry {
+        name: "MongoDB",
+        aliases: &["mongodb", "mongo"],
+    },
+    Entry {
+        name: "Redis",
+        aliases: &["redis"],
+    },
+    Entry {
+        name: "Elasticsearch",
+        aliases: &["elasticsearch", "elastic search"],
+    },
+    Entry {
+        name: "Kafka",
+        aliases: &["kafka"],
+    },
+    Entry {
+        name: "RabbitMQ",
+        aliases: &["rabbitmq"],
+    },
+    Entry {
+        name: "GraphQL",
+        aliases: &["graphql"],
+    },
+    Entry {
+        name: "REST",
+        aliases: &[
+            "restful",
+            "api rest",
+            "apis rest",
+            "rest api",
+            "rest apis",
+            "apis restful",
+        ],
+    },
+    Entry {
+        name: "gRPC",
+        aliases: &["grpc"],
+    },
+    Entry {
+        name: "Docker",
+        aliases: &["docker"],
+    },
+    Entry {
+        name: "Kubernetes",
+        aliases: &["kubernetes", "k8s"],
+    },
+    Entry {
+        name: "Terraform",
+        aliases: &["terraform"],
+    },
+    Entry {
+        name: "AWS",
+        aliases: &["aws", "amazon web services"],
+    },
+    Entry {
+        name: "Azure",
+        aliases: &["azure"],
+    },
+    Entry {
+        name: "Google Cloud",
+        aliases: &["gcp", "google cloud"],
+    },
+    Entry {
+        name: "Linux",
+        aliases: &["linux"],
+    },
+    Entry {
+        name: "Git",
+        aliases: &["git"],
+    },
+    Entry {
+        name: "CI/CD",
+        aliases: &["ci/cd", "ci cd", "github actions", "gitlab ci", "jenkins"],
+    },
+    Entry {
+        name: "Jest",
+        aliases: &["jest"],
+    },
+    Entry {
+        name: "Cypress",
+        aliases: &["cypress"],
+    },
+    Entry {
+        name: "Playwright",
+        aliases: &["playwright"],
+    },
+    Entry {
+        name: "Testes automatizados",
+        aliases: &[
+            "testes automatizados",
+            "automated tests",
+            "automated testing",
+            "tdd",
+            "testes unitarios",
+            "unit tests",
+            "unit testing",
+        ],
+    },
+    Entry {
+        name: "Microsserviços",
+        aliases: &["microsservicos", "microservicos", "microservices"],
+    },
+    Entry {
+        name: "Figma",
+        aliases: &["figma"],
+    },
+    Entry {
+        name: "Power BI",
+        aliases: &["power bi", "powerbi"],
+    },
+    Entry {
+        name: "Pandas",
+        aliases: &["pandas"],
+    },
+    Entry {
+        name: "Spark",
+        aliases: &["spark", "pyspark"],
+    },
+    Entry {
+        name: "Machine Learning",
+        aliases: &["machine learning", "aprendizado de maquina"],
+    },
+    Entry {
+        name: "Scrum",
+        aliases: &["scrum"],
+    },
+    Entry {
+        name: "Kanban",
+        aliases: &["kanban"],
+    },
+    Entry {
+        name: "Tauri",
+        aliases: &["tauri"],
+    },
+    Entry {
+        name: "Electron",
+        aliases: &["electron"],
+    },
 ];
 
 /// Competências do dicionário citadas no texto (já normalizado), sem repetir.
+/// Competências citadas no texto, na ordem em que aparecem.
 pub fn skills_in(folded: &str) -> Vec<&'static Entry> {
-    ENTRIES
+    // "React" não conta quando o texto só fala de React Native.
+    let without_native = folded
+        .replace("react native", "")
+        .replace("react-native", "");
+    let mut found: Vec<(usize, &'static Entry)> = ENTRIES
         .iter()
-        .filter(|entry| {
-            entry.aliases.iter().any(|alias| {
-                contains_term(folded, alias)
-                    // "React" não conta quando a linha só fala de React Native.
-                    && !(entry.name == "React"
-                        && !folded.replace("react native", "").replace("react-native", "").contains("react"))
-            })
+        .filter_map(|entry| {
+            let text = if entry.name == "React" {
+                without_native.as_str()
+            } else {
+                folded
+            };
+            entry
+                .aliases
+                .iter()
+                .filter_map(|alias| find_term(text, alias))
+                .min()
+                .map(|position| (position, entry))
         })
-        .collect()
+        .collect();
+    found.sort_by_key(|(position, _)| *position);
+    found.into_iter().map(|(_, entry)| entry).collect()
 }
 
 /// Forma canônica de uma competência do perfil: o nome do dicionário quando
@@ -123,7 +378,10 @@ mod tests {
     use super::*;
 
     fn names(text: &str) -> Vec<&'static str> {
-        skills_in(&fold(text)).iter().map(|entry| entry.name).collect()
+        skills_in(&fold(text))
+            .iter()
+            .map(|entry| entry.name)
+            .collect()
     }
 
     #[test]

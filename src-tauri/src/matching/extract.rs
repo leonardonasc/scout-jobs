@@ -166,7 +166,14 @@ fn inline_tier(line: &str) -> Option<Tier> {
         "preferred",
         "nice-to-have",
     ];
-    const REQUIRED: &[&str] = &["obrigatorio", "obrigatoria", "required", "must have", "imprescindivel", "essencial"];
+    const REQUIRED: &[&str] = &[
+        "obrigatorio",
+        "obrigatoria",
+        "required",
+        "must have",
+        "imprescindivel",
+        "essencial",
+    ];
     if DESIRED.iter().any(|term| line.contains(term)) {
         Some(Tier::Desired)
     } else if REQUIRED.iter().any(|term| line.contains(term)) {
@@ -213,7 +220,11 @@ pub fn extract(title: &str, description: &str) -> Requirements {
         }
         if tier == Tier::Required {
             if let Some(years) = years_of_experience(line) {
-                requirements.min_years = Some(requirements.min_years.map_or(years, |current| current.max(years)));
+                requirements.min_years = Some(
+                    requirements
+                        .min_years
+                        .map_or(years, |current| current.max(years)),
+                );
             }
             if mentions_degree(line) {
                 requirements.degree_required = true;
@@ -235,7 +246,10 @@ fn push_skill(list: &mut Vec<SkillRequirement>, name: &'static str, tier: Tier) 
 }
 
 fn push_language(list: &mut Vec<LanguageRequirement>, item: LanguageRequirement) {
-    match list.iter_mut().find(|existing| existing.language == item.language) {
+    match list
+        .iter_mut()
+        .find(|existing| existing.language == item.language)
+    {
         Some(existing) => {
             existing.tier = existing.tier.min(item.tier);
             existing.level = existing.level.max(item.level);
@@ -307,12 +321,22 @@ fn languages_in(line: &str, tier: Tier) -> Vec<LanguageRequirement> {
         }
         let level = if ["nativo", "native"].iter().any(|term| line.contains(term)) {
             4
-        } else if ["fluente", "fluent", "fluencia", "fluency", "proficient", "proficiente"]
+        } else if [
+            "fluente",
+            "fluent",
+            "fluencia",
+            "fluency",
+            "proficient",
+            "proficiente",
+        ]
+        .iter()
+        .any(|term| line.contains(term))
+        {
+            3
+        } else if ["avancado", "advanced", "upper"]
             .iter()
             .any(|term| line.contains(term))
         {
-            3
-        } else if ["avancado", "advanced", "upper"].iter().any(|term| line.contains(term)) {
             2
         } else if ["basico", "basic"].iter().any(|term| line.contains(term)) {
             0
@@ -363,10 +387,19 @@ mod tests {
 
     #[test]
     fn unstructured_text_only_creates_desired_mentions() {
-        let requirements = extract("Engenheiro de Software", "Trabalhamos com Python e Django. Experiência de 10 anos de empresa.");
+        let requirements = extract(
+            "Engenheiro de Software",
+            "Trabalhamos com Python e Django. Experiência de 10 anos de empresa.",
+        );
         assert!(!requirements.structured);
-        assert!(requirements.skills.iter().all(|item| item.tier == Tier::Desired));
-        assert_eq!(requirements.min_years, None, "years only count in required lines");
+        assert!(requirements
+            .skills
+            .iter()
+            .all(|item| item.tier == Tier::Desired));
+        assert_eq!(
+            requirements.min_years, None,
+            "years only count in required lines"
+        );
         assert!(!requirements.degree_required);
     }
 
@@ -375,14 +408,20 @@ mod tests {
         let requirements = extract("Desenvolvedor React Native", "");
         assert_eq!(
             requirements.skills,
-            vec![SkillRequirement { name: "React Native", tier: Tier::Required }]
+            vec![SkillRequirement {
+                name: "React Native",
+                tier: Tier::Required
+            }]
         );
     }
 
     #[test]
     fn years_ignore_company_age_and_take_the_highest() {
         assert_eq!(years_of_experience("empresa com 10 anos de mercado"), None);
-        assert_eq!(years_of_experience("experiencia de 2 a 4 anos com java"), Some(4));
+        assert_eq!(
+            years_of_experience("experiencia de 2 a 4 anos com java"),
+            Some(4)
+        );
         assert_eq!(years_of_experience("5+ years of experience"), Some(5));
     }
 }

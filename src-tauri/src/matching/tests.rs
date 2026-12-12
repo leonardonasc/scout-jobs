@@ -4,7 +4,10 @@ use crate::profile::domain::{
     ProfileDocument, Project, Skill,
 };
 
-const TODAY: Today = Today { year: 2026, month: 12 };
+const TODAY: Today = Today {
+    year: 2026,
+    month: 12,
+};
 
 fn skill(name: &str) -> Skill {
     Skill {
@@ -103,27 +106,53 @@ fn full_match_is_explained_and_reproducible() {
     let second = evaluate(&facts, &job(DESCRIPTION), &Weights::default());
     assert_eq!(first, second, "same input, same result");
 
-    let by_key = |key: &str| first.criteria.iter().find(|item| item.key == key).unwrap().score;
+    let by_key = |key: &str| {
+        first
+            .criteria
+            .iter()
+            .find(|item| item.key == key)
+            .unwrap()
+            .score
+    };
     // Stack: obrigatórios React, TS, Node, Postgres atendidos (4x3); Docker (projeto) sim, Kubernetes não.
     assert_eq!(by_key("stack"), Some(93)); // (12*100 + 100 + 0) / 14
-    // 2022-01..2026-12 = 60 meses; freela sobreposto não soma.
+                                           // 2022-01..2026-12 = 60 meses; freela sobreposto não soma.
     assert_eq!(by_key("experience"), Some(100));
     assert_eq!(by_key("seniority"), Some(100));
     assert_eq!(by_key("role"), Some(100));
     assert_eq!(by_key("location"), Some(100));
     assert_eq!(by_key("education"), Some(100));
-    assert_eq!(by_key("languages"), Some(60), "intermediate vs advanced is partial");
+    assert_eq!(
+        by_key("languages"),
+        Some(60),
+        "intermediate vs advanced is partial"
+    );
     assert_eq!(first.coverage, 100);
     assert_eq!(first.score, Some(96));
     assert_eq!(first.classification, Some("excelente"));
     assert!(!first.incomplete);
     assert_eq!(first.eligibility, Eligibility::Eligible);
 
-    let docker = first.requirements.iter().find(|item| item.name == "Docker").unwrap();
+    let docker = first
+        .requirements
+        .iter()
+        .find(|item| item.name == "Docker")
+        .unwrap();
     assert_eq!(docker.evidence.as_deref(), Some("Projeto Portfólio"));
-    let kubernetes = first.requirements.iter().find(|item| item.name == "Kubernetes").unwrap();
-    assert_eq!((kubernetes.status, kubernetes.tier), (Status::Missing, Tier::Desired));
-    let experience = first.criteria.iter().find(|item| item.key == "experience").unwrap();
+    let kubernetes = first
+        .requirements
+        .iter()
+        .find(|item| item.name == "Kubernetes")
+        .unwrap();
+    assert_eq!(
+        (kubernetes.status, kubernetes.tier),
+        (Status::Missing, Tier::Desired)
+    );
+    let experience = first
+        .criteria
+        .iter()
+        .find(|item| item.key == "experience")
+        .unwrap();
     assert_eq!(experience.detail, "Pede 3+ anos; você tem 5 anos.");
 }
 
@@ -149,7 +178,10 @@ fn empty_profile_gives_null_score_and_explains_why() {
     let facts = ProfileFacts::from_document(&ProfileDocument::default(), TODAY);
     let result = evaluate(&facts, &job(DESCRIPTION), &Weights::default());
     // Perfil vazio não é penalizado: nada é avaliável.
-    assert!(result.criteria.iter().all(|criterion| criterion.score.is_none()));
+    assert!(result
+        .criteria
+        .iter()
+        .all(|criterion| criterion.score.is_none()));
     assert_eq!((result.score, result.coverage), (None, 0));
     assert!(result.incomplete);
     assert!(result
@@ -165,15 +197,25 @@ fn nothing_evaluable_means_null_score() {
     sparse.seniority = None;
     sparse.workplace = None;
     let result = evaluate(&facts, &sparse, &Weights::default());
-    assert_eq!((result.score, result.coverage, result.classification), (None, 0, None));
+    assert_eq!(
+        (result.score, result.coverage, result.classification),
+        (None, 0, None)
+    );
     assert_eq!(result.eligibility, Eligibility::Unknown);
-    assert!(result.incomplete_reasons.iter().any(|reason| reason.contains("não tem descrição")));
+    assert!(result
+        .incomplete_reasons
+        .iter()
+        .any(|reason| reason.contains("não tem descrição")));
 }
 
 #[test]
 fn exclusions_make_the_job_ineligible() {
     let facts = ProfileFacts::from_document(&profile(), TODAY);
-    let result = evaluate(&facts, &job("Plataforma de gambling online. Requisitos: React"), &Weights::default());
+    let result = evaluate(
+        &facts,
+        &job("Plataforma de gambling online. Requisitos: React"),
+        &Weights::default(),
+    );
     assert_eq!(result.eligibility, Eligibility::Ineligible);
     assert_eq!(result.eligibility_reasons.len(), 1);
 }
@@ -186,7 +228,14 @@ fn seniority_location_and_role_mismatches_score_low() {
     other.seniority = Some("lead".into());
     other.workplace = Some("onsite".into());
     let result = evaluate(&facts, &other, &Weights::default());
-    let by_key = |key: &str| result.criteria.iter().find(|item| item.key == key).unwrap().score;
+    let by_key = |key: &str| {
+        result
+            .criteria
+            .iter()
+            .find(|item| item.key == key)
+            .unwrap()
+            .score
+    };
     assert_eq!(by_key("seniority"), Some(0));
     assert_eq!(by_key("location"), Some(0));
     assert_eq!(by_key("role"), Some(0));
@@ -199,10 +248,24 @@ fn hybrid_job_checks_the_region() {
     hybrid.workplace = Some("hybrid".into());
     hybrid.location = Some("São Paulo, SP".into());
     let away = evaluate(&facts, &hybrid, &Weights::default());
-    assert_eq!(away.criteria.iter().find(|c| c.key == "location").unwrap().score, Some(25));
+    assert_eq!(
+        away.criteria
+            .iter()
+            .find(|c| c.key == "location")
+            .unwrap()
+            .score,
+        Some(25)
+    );
     hybrid.location = Some("Florianópolis - SC".into());
     let near = evaluate(&facts, &hybrid, &Weights::default());
-    assert_eq!(near.criteria.iter().find(|c| c.key == "location").unwrap().score, Some(100));
+    assert_eq!(
+        near.criteria
+            .iter()
+            .find(|c| c.key == "location")
+            .unwrap()
+            .score,
+        Some(100)
+    );
 }
 
 #[test]

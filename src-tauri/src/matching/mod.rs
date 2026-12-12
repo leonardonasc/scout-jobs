@@ -194,11 +194,19 @@ impl ProfileFacts {
         facts.seniorities = preferences
             .seniorities
             .iter()
-            .chain(document.basics.seniority.iter().filter(|_| preferences.seniorities.is_empty()))
+            .chain(
+                document
+                    .basics
+                    .seniority
+                    .iter()
+                    .filter(|_| preferences.seniorities.is_empty()),
+            )
             .filter_map(|value| SENIORITIES.iter().position(|item| item == value))
             .collect();
         for direction in &document.directions {
-            facts.roles.extend(direction.roles.iter().map(|role| fold(role)));
+            facts
+                .roles
+                .extend(direction.roles.iter().map(|role| fold(role)));
             facts.roles.push(fold(&direction.name));
         }
         if facts.roles.is_empty() {
@@ -210,9 +218,15 @@ impl ProfileFacts {
         facts.roles.sort();
         facts.roles.dedup();
         facts.workplaces = preferences.workplaces.clone();
-        facts.regions = preferences.regions.iter().map(|region| fold(region)).collect();
+        facts.regions = preferences
+            .regions
+            .iter()
+            .map(|region| fold(region))
+            .collect();
         if facts.regions.is_empty() {
-            facts.regions.extend(document.basics.city.iter().map(|city| fold(city)));
+            facts
+                .regions
+                .extend(document.basics.city.iter().map(|city| fold(city)));
         }
         facts.remote_brazil = preferences.remote_brazil;
         facts.has_educations = !document.educations.is_empty();
@@ -320,7 +334,10 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
 
     // Stack: requisitos de tecnologia ponderados (obrigatório 3x).
     let (stack_score, stack_detail) = if requirements.skills.is_empty() {
-        (None, "A vaga não cita tecnologias reconhecidas.".to_string())
+        (
+            None,
+            "A vaga não cita tecnologias reconhecidas.".to_string(),
+        )
     } else if facts.skills.is_empty() {
         gaps.push("perfil sem competências".to_string());
         (None, "Seu perfil ainda não tem competências.".to_string())
@@ -335,7 +352,11 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
                 .iter()
                 .find(|(skill, _)| *skill == key)
                 .map(|(_, origin)| origin.clone());
-            let status = if evidence.is_some() { Status::Met } else { Status::Missing };
+            let status = if evidence.is_some() {
+                Status::Met
+            } else {
+                Status::Missing
+            };
             if status == Status::Met {
                 met += 1;
             }
@@ -352,41 +373,66 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
         }
         (
             Some(rounded(sum, total)),
-            format!("{met} de {} tecnologias citadas estão no seu perfil.", requirements.skills.len()),
+            format!(
+                "{met} de {} tecnologias citadas estão no seu perfil.",
+                requirements.skills.len()
+            ),
         )
     };
-    criteria.push(criterion("stack", "Tecnologias", weights.stack, stack_score, stack_detail));
+    criteria.push(criterion(
+        "stack",
+        "Tecnologias",
+        weights.stack,
+        stack_score,
+        stack_detail,
+    ));
 
     // Experiência profissional: anos reais, sem contar projetos.
-    let (experience_score, experience_detail) = match (requirements.min_years, facts.professional_months) {
-        (None, _) => (None, "A vaga não informa tempo mínimo de experiência.".to_string()),
-        (Some(_), None) => {
-            gaps.push("perfil sem experiências".to_string());
-            (None, "Seu perfil ainda não tem experiências profissionais.".to_string())
-        }
-        (Some(years), Some(months)) => {
-            let need = years * 12;
-            let status = if months >= need {
-                Status::Met
-            } else if months * 2 >= need {
-                Status::Partial
-            } else {
-                Status::Missing
-            };
-            results.push(RequirementResult {
-                kind: "experience",
-                name: format!("{years}+ anos de experiência"),
-                tier: Tier::Required,
-                status,
-                evidence: Some(format!("{} de experiência profissional", describe_months(months))),
-            });
-            (
-                status_score(status).map(|value| value as u8),
-                format!("Pede {years}+ anos; você tem {}.", describe_months(months)),
-            )
-        }
-    };
-    criteria.push(criterion("experience", "Experiência profissional", weights.experience, experience_score, experience_detail));
+    let (experience_score, experience_detail) =
+        match (requirements.min_years, facts.professional_months) {
+            (None, _) => (
+                None,
+                "A vaga não informa tempo mínimo de experiência.".to_string(),
+            ),
+            (Some(_), None) => {
+                gaps.push("perfil sem experiências".to_string());
+                (
+                    None,
+                    "Seu perfil ainda não tem experiências profissionais.".to_string(),
+                )
+            }
+            (Some(years), Some(months)) => {
+                let need = years * 12;
+                let status = if months >= need {
+                    Status::Met
+                } else if months * 2 >= need {
+                    Status::Partial
+                } else {
+                    Status::Missing
+                };
+                results.push(RequirementResult {
+                    kind: "experience",
+                    name: format!("{years}+ anos de experiência"),
+                    tier: Tier::Required,
+                    status,
+                    evidence: Some(format!(
+                        "{} de experiência profissional",
+                        describe_months(months)
+                    )),
+                });
+                (
+                    status_score(status).map(|value| value as u8),
+                    format!("Pede {years}+ anos; você tem {}.", describe_months(months)),
+                )
+            }
+        };
+    criteria.push(criterion(
+        "experience",
+        "Experiência profissional",
+        weights.experience,
+        experience_score,
+        experience_detail,
+    ));
 
     // Senioridade: preferências explícitas (ou a senioridade atual do perfil).
     let job_seniority = job
@@ -397,7 +443,10 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
         None => (None, "A vaga não informa senioridade.".to_string()),
         Some(_) if facts.seniorities.is_empty() => {
             gaps.push("senioridade desejada não informada".to_string());
-            (None, "Defina as senioridades desejadas nas preferências.".to_string())
+            (
+                None,
+                "Defina as senioridades desejadas nas preferências.".to_string(),
+            )
         }
         Some(level) => {
             let distance = facts
@@ -421,19 +470,31 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
             )
         }
     };
-    criteria.push(criterion("seniority", "Senioridade", weights.seniority, seniority_score, seniority_detail));
+    criteria.push(criterion(
+        "seniority",
+        "Senioridade",
+        weights.seniority,
+        seniority_score,
+        seniority_detail,
+    ));
 
     // Cargo: título da vaga contra cargos-alvo dos direcionamentos.
     let (role_score, role_detail) = if facts.roles.is_empty() {
         gaps.push("cargos-alvo não informados".to_string());
-        (None, "Cadastre direcionamentos com cargos-alvo.".to_string())
+        (
+            None,
+            "Cadastre direcionamentos com cargos-alvo.".to_string(),
+        )
     } else {
         let title_tokens: BTreeSet<String> = role_tokens(&job.title).into_iter().collect();
         let mut best = 0;
         let mut best_role = String::new();
         for role in &facts.roles {
             let tokens = role_tokens(role);
-            let shared = tokens.iter().filter(|token| title_tokens.contains(*token)).count();
+            let shared = tokens
+                .iter()
+                .filter(|token| title_tokens.contains(*token))
+                .count();
             let score = if shared == tokens.len() && shared > 0 {
                 100
             } else if shared > 0 {
@@ -453,18 +514,33 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
         };
         (Some(best), detail)
     };
-    criteria.push(criterion("role", "Cargo", weights.role, role_score, role_detail));
+    criteria.push(criterion(
+        "role",
+        "Cargo",
+        weights.role,
+        role_score,
+        role_detail,
+    ));
 
     // Local e modalidade.
     let (location_score, location_detail) = location_criterion(facts, job, &mut gaps);
-    criteria.push(criterion("location", "Local e modalidade", weights.location, location_score, location_detail));
+    criteria.push(criterion(
+        "location",
+        "Local e modalidade",
+        weights.location,
+        location_score,
+        location_detail,
+    ));
 
     // Formação: só quando a vaga exige explicitamente.
     let (education_score, education_detail) = if !requirements.degree_required {
         (None, "A vaga não exige formação específica.".to_string())
     } else if !facts.has_educations {
         gaps.push("perfil sem formação".to_string());
-        (None, "Exige ensino superior; cadastre sua formação.".to_string())
+        (
+            None,
+            "Exige ensino superior; cadastre sua formação.".to_string(),
+        )
     } else {
         let status = match facts.degree {
             Some(2) => Status::Met,
@@ -486,12 +562,20 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
             status_score(status).map(|value| value as u8),
             match status {
                 Status::Met => "Exige ensino superior; você tem graduação concluída.".to_string(),
-                Status::Partial => "Exige ensino superior; sua graduação está em andamento.".to_string(),
+                Status::Partial => {
+                    "Exige ensino superior; sua graduação está em andamento.".to_string()
+                }
                 _ => "Exige ensino superior e não há graduação no perfil.".to_string(),
             },
         )
     };
-    criteria.push(criterion("education", "Formação", weights.education, education_score, education_detail));
+    criteria.push(criterion(
+        "education",
+        "Formação",
+        weights.education,
+        education_score,
+        education_detail,
+    ));
 
     // Idiomas.
     let (language_score, language_detail) = if requirements.languages.is_empty() {
@@ -524,9 +608,18 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
                 evidence: have.map(|level| format!("Seu nível: {}", level_label(level))),
             });
         }
-        (Some(rounded(sum, total)), "Comparado com os idiomas do seu perfil.".to_string())
+        (
+            Some(rounded(sum, total)),
+            "Comparado com os idiomas do seu perfil.".to_string(),
+        )
     };
-    criteria.push(criterion("languages", "Idiomas", weights.languages, language_score, language_detail));
+    criteria.push(criterion(
+        "languages",
+        "Idiomas",
+        weights.languages,
+        language_score,
+        language_detail,
+    ));
 
     // Agregação: score sobre os critérios avaliáveis; cobertura pelos pesos.
     let all_weight: u32 = criteria.iter().map(|item| item.weight).sum();
@@ -591,7 +684,10 @@ fn location_criterion(
     };
     if facts.workplaces.is_empty() {
         gaps.push("modalidade desejada não informada".to_string());
-        return (None, "Defina as modalidades desejadas nas preferências.".into());
+        return (
+            None,
+            "Defina as modalidades desejadas nas preferências.".into(),
+        );
     }
     let label = match workplace {
         "remote" => "Remoto",
@@ -599,7 +695,10 @@ fn location_criterion(
         _ => "Presencial",
     };
     if !facts.workplaces.iter().any(|item| item == workplace) {
-        return (Some(0), format!("{label}, fora das modalidades que você aceita."));
+        return (
+            Some(0),
+            format!("{label}, fora das modalidades que você aceita."),
+        );
     }
     if workplace == "remote" {
         let abroad = job
@@ -613,9 +712,16 @@ fn location_criterion(
     }
     let location = job.location.as_deref().map(fold).unwrap_or_default();
     if location.is_empty() || facts.regions.is_empty() {
-        return (None, format!("{label}; local da vaga ou região preferida não informados."));
+        return (
+            None,
+            format!("{label}; local da vaga ou região preferida não informados."),
+        );
     }
-    if facts.regions.iter().any(|region| location.contains(region.as_str())) {
+    if facts
+        .regions
+        .iter()
+        .any(|region| location.contains(region.as_str()))
+    {
         (Some(100), format!("{label} na sua região."))
     } else {
         (Some(25), format!("{label} fora da sua região."))
@@ -623,7 +729,11 @@ fn location_criterion(
 }
 
 /// Critérios eliminatórios: termos de exclusão das preferências.
-fn eligibility(facts: &ProfileFacts, job: &JobInput, score: Option<u8>) -> (Eligibility, Vec<String>) {
+fn eligibility(
+    facts: &ProfileFacts,
+    job: &JobInput,
+    score: Option<u8>,
+) -> (Eligibility, Vec<String>) {
     let haystack = fold(&format!(
         "{} {} {}",
         job.title,
@@ -645,7 +755,13 @@ fn eligibility(facts: &ProfileFacts, job: &JobInput, score: Option<u8>) -> (Elig
     }
 }
 
-fn criterion(key: &'static str, label: &'static str, weight: u32, score: Option<u8>, detail: String) -> CriterionResult {
+fn criterion(
+    key: &'static str,
+    label: &'static str,
+    weight: u32,
+    score: Option<u8>,
+    detail: String,
+) -> CriterionResult {
     CriterionResult {
         key,
         label,

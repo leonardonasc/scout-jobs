@@ -40,17 +40,25 @@ fn is_word_char(ch: char) -> bool {
 /// termo inteiro: sem letra, dígito, `+` ou `#` colados, e sem `.x` depois
 /// (evita casar "node" dentro de "node.js" quando o termo é outro).
 pub fn contains_term(haystack: &str, needle: &str) -> bool {
+    find_term(haystack, needle).is_some()
+}
+
+/// Posição da primeira ocorrência de `needle` como termo inteiro.
+pub fn find_term(haystack: &str, needle: &str) -> Option<usize> {
     if needle.is_empty() {
-        return false;
+        return None;
     }
     let mut start = 0;
     while let Some(found) = haystack[start..].find(needle) {
         let begin = start + found;
         let end = begin + needle.len();
-        let before_ok = haystack[..begin]
-            .chars()
-            .next_back()
-            .is_none_or(|ch| !is_word_char(ch) && !(ch == '.' && needle.starts_with('.')));
+        let mut previous = haystack[..begin].chars().rev();
+        let before_ok = match previous.next() {
+            None => true,
+            // "js" dentro de "node.js" não é o termo "js".
+            Some('.') => previous.next().is_none_or(|ch| !ch.is_alphanumeric()),
+            Some(ch) => !is_word_char(ch),
+        };
         let mut after = haystack[end..].chars();
         let after_ok = match after.next() {
             None => true,
@@ -58,20 +66,58 @@ pub fn contains_term(haystack: &str, needle: &str) -> bool {
             Some(ch) => !is_word_char(ch),
         };
         if before_ok && after_ok {
-            return true;
+            return Some(begin);
         }
         start = begin + needle.chars().next().map_or(1, char::len_utf8);
     }
-    false
+    None
 }
 
 /// Palavras significativas de um cargo (sem senioridade e conectivos).
 pub fn role_tokens(value: &str) -> Vec<String> {
     const IGNORED: &[&str] = &[
-        "de", "da", "do", "das", "dos", "e", "em", "a", "o", "the", "and", "of", "for", "to",
-        "jr", "junior", "pleno", "pl", "senior", "sr", "lead", "lider", "principal", "staff",
-        "estagio", "estagiario", "estagiaria", "trainee", "intern", "internship", "mid", "level",
-        "i", "ii", "iii", "iv", "(a)", "a)", "remoto", "remote", "hibrido", "hybrid",
+        "de",
+        "da",
+        "do",
+        "das",
+        "dos",
+        "e",
+        "em",
+        "a",
+        "o",
+        "the",
+        "and",
+        "of",
+        "for",
+        "to",
+        "jr",
+        "junior",
+        "pleno",
+        "pl",
+        "senior",
+        "sr",
+        "lead",
+        "lider",
+        "principal",
+        "staff",
+        "estagio",
+        "estagiario",
+        "estagiaria",
+        "trainee",
+        "intern",
+        "internship",
+        "mid",
+        "level",
+        "i",
+        "ii",
+        "iii",
+        "iv",
+        "(a)",
+        "a)",
+        "remoto",
+        "remote",
+        "hibrido",
+        "hybrid",
     ];
     fold(value)
         .split(|ch: char| !(ch.is_alphanumeric() || ch == '+' || ch == '#' || ch == '.'))
@@ -119,6 +165,9 @@ mod tests {
             role_tokens("Desenvolvedor(a) Full Stack Pleno"),
             vec!["developer", "full", "stack"]
         );
-        assert_eq!(role_tokens("Senior Software Engineer"), vec!["software", "engineer"]);
+        assert_eq!(
+            role_tokens("Senior Software Engineer"),
+            vec!["software", "engineer"]
+        );
     }
 }
