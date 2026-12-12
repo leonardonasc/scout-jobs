@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useBlocker } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
-import { AlertCircle, RefreshCw, ShieldCheck } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { AlertCircle, RefreshCw, Save, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getIpcErrorMessage, isIpcError } from "@/lib/tauri";
 import {
@@ -11,6 +13,11 @@ import {
   type ProfileWrite,
   saveProfile,
 } from "./api.ts";
+import {
+  type DraftEntry,
+  type DraftRegistry,
+  DraftRegistryContext,
+} from "./fields.tsx";
 import { ImportPanel } from "./ImportPanel.tsx";
 import {
   type ImportPatch,
@@ -44,6 +51,72 @@ const NAV_ITEMS = [
   { id: "profile-languages", label: "Idiomas" },
 ] as const;
 
+const LEAVE_MESSAGE =
+  "Há alterações não salvas no perfil. Sair agora descarta essas alterações.";
+
+/**
+ * Registro das seções com rascunho: alimenta "Salvar tudo" e os avisos ao
+ * sair da tela ou fechar a janela com alterações pendentes.
+ */
+function useDraftRegistry() {
+  const entries = useRef(new Map<string, DraftEntry>());
+  const [dirtyIds, setDirtyIds] = useState<string[]>([]);
+  const registry = useMemo<DraftRegistry>(
+    () => ({
+      update(entry) {
+        entries.current.set(entry.id, entry);
+        setDirtyIds((current) => {
+          const listed = current.includes(entry.id);
+          if (entry.dirty === listed) return current;
+          return entry.dirty
+            ? [...current, entry.id]
+            : current.filter((id) => id !== entry.id);
+        });
+      },
+      remove(id) {
+        entries.current.delete(id);
+        setDirtyIds((current) => current.filter((item) => item !== id));
+      },
+    }),
+    [],
+  );
+  const ordered = NAV_ITEMS.map((item) => item.id).filter((id) =>
+    dirtyIds.includes(id),
+  );
+  return { registry, entries, dirtyIds: ordered };
+}
+
+function useLeaveGuards(dirty: boolean) {
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useBlocker({
+    shouldBlockFn: () => dirtyRef.current && !window.confirm(LEAVE_MESSAGE),
+    enableBeforeUnload: () => dirtyRef.current,
+  });
+  useEffect(() => {
+    if (!dirty) return;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    try {
+      void getCurrentWindow()
+        .onCloseRequested((event) => {
+          if (!window.confirm(LEAVE_MESSAGE)) event.preventDefault();
+        })
+        .then((stop) => {
+          if (disposed) stop();
+          else unlisten = stop;
+        })
+        .catch(() => undefined);
+    } catch {
+      // Fora do Tauri (testes no navegador) não há janela nativa.
+    }
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [dirty]);
+}
+
 function formatUpdatedAt(value: number | null) {
   if (value === null) return "Perfil ainda não salvo";
   return `Atualizado em ${new Intl.DateTimeFormat("pt-BR", {
@@ -76,6 +149,33 @@ export function ProfilePage() {
   // Patch de importação aceito na revisão; cada seção aplica uma vez por seq.
   const [patch, setPatch] = useState<ImportPatch | null>(null);
   const patchSeq = useRef(0);
+
+  const { registry, entries, dirtyIds } = useDraftRegistry();
+  const [savingAll, setSavingAll] = useState(false);
+  useLeaveGuards(dirtyIds.length > 0);
+
+  const saveAll = useCallback(async () => {
+    setSavingAll(true);
+    try {
+      for (const id of dirtyIds) {
+        const entry = entries.current.get(id);
+        if (!entry?.dirty) continue;
+        const ok = await entry.save();
+        if (!ok) {
+          document
+            .getElementById(id)
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
+      }
+    } finally {
+      setSavingAll(false);
+    }
+  }, [dirtyIds, entries]);
+
+  const discardAll = useCallback(() => {
+    for (const id of dirtyIds) entries.current.get(id)?.discard();
+  }, [dirtyIds, entries]);
 
   const applyImport = useCallback((review: ImportReview) => {
     patchSeq.current += 1;
@@ -149,139 +249,200 @@ export function ProfilePage() {
 
   const latest = profile.data ?? baseline?.document;
   const locked = saving || conflict;
+  const pending = dirtyIds.length;
+  const titles = dirtyIds
+    .map((id) => NAV_ITEMS.find((item) => item.id === id)?.label)
+    .filter(Boolean)
+    .join(", ");
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        if (pending > 0 && !savingAll && !locked) void saveAll();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pending, savingAll, locked, saveAll]);
 
   return (
-    <div className="profile-page">
-      <div className="page-title-row">
-        <div>
-          <p className="eyebrow">PERFIL LOCAL</p>
-          <h1>Meu contexto</h1>
-          <p className="page-lede">
-            Base do matching e dos currículos. Cada seção é salva separadamente,
-            só neste computador.
-          </p>
-        </div>
-        <span className="profile-updated">
-          {latest ? formatUpdatedAt(latest.updatedAt) : ""}
-        </span>
-      </div>
-
-      {profile.isPending && (
-        <div className="query-state" role="status">
-          Carregando perfil local…
-        </div>
-      )}
-      {profile.isError && (
-        <div className="query-error" role="alert">
-          <AlertCircle size={16} />
-          {getIpcErrorMessage(profile.error)}
-        </div>
-      )}
-      {(conflict || externalChange) && (
-        <div className="query-error profile-conflict" role="alert">
-          <AlertCircle size={16} />
-          <span>
-            {conflict
-              ? "O perfil mudou depois que esta tela foi carregada. Nada foi sobrescrito."
-              : "O perfil foi alterado em outra janela."}{" "}
-            Recarregar descarta as edições não salvas desta tela.
-          </span>
-          <Button
-            className="secondary-button"
-            type="button"
-            onClick={() => void reload()}
-          >
-            <RefreshCw size={14} />
-            Recarregar perfil
-          </Button>
-        </div>
-      )}
-      {listenerError && (
-        <p className="query-error" role="status">
-          Avisos de alteração externa indisponíveis.
-        </p>
-      )}
-
-      {baseline && latest && (
-        <div className="profile-layout">
-          <nav className="profile-nav" aria-label="Seções do perfil">
-            {NAV_ITEMS.map((item) => (
-              <a key={item.id} href={`#${item.id}`}>
-                {item.label}
-              </a>
-            ))}
-            <p className="profile-privacy-note">
-              <ShieldCheck size={13} />
-              <span>
-                Privacidade por item: <strong>Sem IA</strong> nunca entra no
-                contexto de IA; <strong>Privado</strong> não sai do perfil.
-              </span>
+    <DraftRegistryContext.Provider value={registry}>
+      <div className="profile-page">
+        <div className="page-title-row">
+          <div>
+            <p className="eyebrow">PERFIL LOCAL</p>
+            <h1>Meu contexto</h1>
+            <p className="page-lede">
+              Base do matching e dos currículos, guardada só neste computador.
+              Alterações ficam como rascunho até você salvar.
             </p>
-          </nav>
-          <div className="profile-sections" key={baseline.loadKey}>
-            <ImportPanel
-              document={latest}
-              locked={locked}
-              onApply={applyImport}
-            />
-            <BasicsSection
-              document={baseline.document}
-              save={save}
-              locked={locked}
-              patch={patch}
-            />
-            <DirectionsSection
-              document={baseline.document}
-              save={save}
-              locked={locked}
-              patch={patch}
-            />
-            <PreferencesSection
-              document={baseline.document}
-              save={save}
-              locked={locked}
-              patch={patch}
-            />
-            <ExperiencesSection
-              document={baseline.document}
-              save={save}
-              locked={locked}
-              patch={patch}
-            />
-            <ProjectsSection
-              document={baseline.document}
-              save={save}
-              locked={locked}
-              patch={patch}
-            />
-            <SkillsSection
-              document={baseline.document}
-              latest={latest}
-              save={save}
-              locked={locked}
-              patch={patch}
-            />
-            <EducationSection
-              document={baseline.document}
-              save={save}
-              locked={locked}
-              patch={patch}
-            />
-            <CertificationsSection
-              document={baseline.document}
-              save={save}
-              locked={locked}
-              patch={patch}
-            />
-            <LanguagesSection
-              document={baseline.document}
-              save={save}
-              locked={locked}
-              patch={patch}
-            />
           </div>
+          <span className="profile-updated">
+            {latest ? formatUpdatedAt(latest.updatedAt) : ""}
+          </span>
         </div>
-      )}
-    </div>
+
+        {profile.isPending && (
+          <div className="query-state" role="status">
+            Carregando perfil local…
+          </div>
+        )}
+        {profile.isError && (
+          <div className="query-error" role="alert">
+            <AlertCircle size={16} />
+            {getIpcErrorMessage(profile.error)}
+          </div>
+        )}
+        {(conflict || externalChange) && (
+          <div className="query-error profile-conflict" role="alert">
+            <AlertCircle size={16} />
+            <span>
+              {conflict
+                ? "O perfil mudou depois que esta tela foi carregada. Nada foi sobrescrito."
+                : "O perfil foi alterado em outra janela."}{" "}
+              Recarregar descarta as edições não salvas desta tela.
+            </span>
+            <Button
+              className="secondary-button"
+              type="button"
+              onClick={() => void reload()}
+            >
+              <RefreshCw size={14} />
+              Recarregar perfil
+            </Button>
+          </div>
+        )}
+        {listenerError && (
+          <p className="query-error" role="status">
+            Avisos de alteração externa indisponíveis.
+          </p>
+        )}
+
+        {baseline && latest && (
+          <div className="profile-layout">
+            <nav className="profile-nav" aria-label="Seções do perfil">
+              {NAV_ITEMS.map((item) => (
+                <a key={item.id} href={`#${item.id}`}>
+                  {item.label}
+                </a>
+              ))}
+              <p className="profile-privacy-note">
+                <ShieldCheck size={13} />
+                <span>
+                  Privacidade por item: <strong>Sem IA</strong> nunca entra no
+                  contexto de IA; <strong>Privado</strong> não sai do perfil.
+                </span>
+              </p>
+            </nav>
+            <div className="profile-sections" key={baseline.loadKey}>
+              <ImportPanel
+                document={latest}
+                locked={locked}
+                onApply={applyImport}
+              />
+              <BasicsSection
+                document={baseline.document}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
+              <DirectionsSection
+                document={baseline.document}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
+              <PreferencesSection
+                document={baseline.document}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
+              <ExperiencesSection
+                document={baseline.document}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
+              <ProjectsSection
+                document={baseline.document}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
+              <SkillsSection
+                document={baseline.document}
+                latest={latest}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
+              <EducationSection
+                document={baseline.document}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
+              <CertificationsSection
+                document={baseline.document}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
+              <LanguagesSection
+                document={baseline.document}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
+            </div>
+          </div>
+        )}
+
+        {pending > 0 && (
+          <section
+            className="profile-savebar"
+            aria-label="Alterações não salvas"
+            aria-live="polite"
+          >
+            <span className="profile-savebar-dot" aria-hidden="true" />
+            <p>
+              <strong>
+                {pending === 1
+                  ? "1 seção com alterações não salvas"
+                  : `${pending} seções com alterações não salvas`}
+              </strong>
+              <span>{titles}</span>
+            </p>
+            <Button
+              className="secondary-button"
+              type="button"
+              disabled={savingAll}
+              onClick={() => {
+                if (
+                  window.confirm("Descartar todas as alterações não salvas?")
+                ) {
+                  discardAll();
+                }
+              }}
+            >
+              Descartar tudo
+            </Button>
+            <Button
+              className="secondary-button primary"
+              type="button"
+              disabled={savingAll || locked}
+              onClick={() => void saveAll()}
+              aria-keyshortcuts="Control+S"
+            >
+              <Save size={14} />
+              {savingAll ? "Salvando…" : "Salvar tudo"}
+              <kbd>Ctrl S</kbd>
+            </Button>
+          </section>
+        )}
+      </div>
+    </DraftRegistryContext.Provider>
   );
 }

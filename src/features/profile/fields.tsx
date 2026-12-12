@@ -1,5 +1,14 @@
 import { AlertCircle, ArrowDown, ArrowUp, Check, Trash2 } from "lucide-react";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import {
+  createContext,
+  type FormEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { getIpcErrorMessage } from "@/lib/tauri";
 import type { ProfileDocument, ProfileWrite, Visibility } from "./api.ts";
@@ -244,6 +253,23 @@ export function ItemFrame({
 
 export type SaveHandler = (write: ProfileWrite) => Promise<ProfileDocument>;
 
+/** Seção registrada para "Salvar tudo" e para o aviso de saída. */
+export type DraftEntry = {
+  id: string;
+  title: string;
+  dirty: boolean;
+  /** Valida e salva; devolve false se a seção ficou com erro. */
+  save: () => Promise<boolean>;
+  discard: () => void;
+};
+
+export type DraftRegistry = {
+  update: (entry: DraftEntry) => void;
+  remove: (id: string) => void;
+};
+
+export const DraftRegistryContext = createContext<DraftRegistry | null>(null);
+
 type SectionState = {
   pending: boolean;
   error: string | null;
@@ -283,21 +309,59 @@ export function SectionCard({
     savedAt: null,
   });
   const headingId = `${id}-heading`;
+  const formRef = useRef<HTMLFormElement>(null);
+  const registry = useContext(DraftRegistryContext);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function runSave(): Promise<boolean> {
     setState({ pending: true, error: null, savedAt: null });
     try {
       await onSubmit();
       setState({ pending: false, error: null, savedAt: Date.now() });
+      return true;
     } catch (error) {
       setState({
         pending: false,
         error: formatProfileError(error),
         savedAt: null,
       });
+      return false;
     }
   }
+
+  function discard() {
+    setState({ pending: false, error: null, savedAt: null });
+    onDiscard();
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await runSave();
+  }
+
+  // Registro sempre com as funções mais recentes (o rascunho muda a cada tecla).
+  const latest = useRef({ runSave, discard });
+  latest.current = { runSave, discard };
+  useEffect(() => {
+    registry?.update({
+      id,
+      title,
+      dirty,
+      save: async () => {
+        const form = formRef.current;
+        if (form && !form.reportValidity()) {
+          setState({
+            pending: false,
+            error: "Revise os campos destacados nesta seção.",
+            savedAt: null,
+          });
+          return false;
+        }
+        return latest.current.runSave();
+      },
+      discard: () => latest.current.discard(),
+    });
+  }, [registry, id, title, dirty]);
+  useEffect(() => () => registry?.remove(id), [registry, id]);
 
   return (
     <section
@@ -313,7 +377,12 @@ export function SectionCard({
         </div>
         {dirty && <span className="profile-dirty">Não salvo</span>}
       </div>
-      <form className="profile-form" onSubmit={submit} noValidate={false}>
+      <form
+        className="profile-form"
+        onSubmit={submit}
+        noValidate={false}
+        ref={formRef}
+      >
         {children}
         <div className="profile-section-footer">
           {footerNote && <small>{footerNote}</small>}
@@ -327,10 +396,7 @@ export function SectionCard({
           <Button
             className="secondary-button"
             type="button"
-            onClick={() => {
-              setState({ pending: false, error: null, savedAt: null });
-              onDiscard();
-            }}
+            onClick={discard}
             disabled={!dirty || state.pending}
           >
             Descartar

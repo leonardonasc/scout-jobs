@@ -215,8 +215,8 @@ export function ImportPanel({
             {status.count === 1
               ? "1 item aplicado aos rascunhos."
               : `${status.count} itens aplicados aos rascunhos.`}{" "}
-            Revise as seções marcadas como “Não salvo” e clique em salvar em
-            cada uma.
+            Confira as seções marcadas como “Não salvo” e clique em “Salvar
+            tudo” na barra inferior para gravar.
           </p>
         )}
 

@@ -475,3 +475,45 @@ async fn preferences_upsert_round_trip() {
         .expect("count");
     assert_eq!(rows, 1);
 }
+
+/// Grava pelo mesmo caminho dos comandos IPC, fecha o banco, reabre como o
+/// app faz ao iniciar e confere que o perfil continua lá.
+#[tokio::test]
+async fn profile_survives_closing_and_reopening_the_database() {
+    use super::commands::{write_profile, Write};
+    let root = tempfile::tempdir().expect("temp dir");
+    let state = crate::bootstrap::initialize_at(root.path())
+        .await
+        .expect("first start");
+    let basics = validate_basics(ProfileBasics {
+        full_name: "Pessoa Exemplo".into(),
+        headline: Some("Desenvolvedora".into()),
+        ..ProfileBasics::default()
+    })
+    .expect("valid basics");
+    let document = write_profile(&state, 0, Write::Basics(Box::new(basics)))
+        .await
+        .expect("save basics");
+    assert_eq!(document.revision, 1);
+    let section = validate_section(ProfileSection::Experiences(vec![experience(
+        "Empresa Alfa",
+        &["Rust"],
+    )]))
+    .expect("valid section");
+    let document = write_profile(&state, 1, Write::Section(section))
+        .await
+        .expect("save section");
+    assert_eq!(document.revision, 2);
+    state.database.close().await;
+    drop(state);
+
+    let reopened = crate::bootstrap::initialize_at(root.path())
+        .await
+        .expect("second start");
+    let document = load(&reopened.database).await;
+    assert_eq!(document.revision, 2);
+    assert_eq!(document.basics.full_name, "Pessoa Exemplo");
+    assert_eq!(document.experiences.len(), 1);
+    assert_eq!(document.experiences[0].stacks, vec!["Rust"]);
+    reopened.database.close().await;
+}

@@ -115,7 +115,7 @@ pub async fn get_profile(state: State<'_, AppState>) -> Result<ProfileDocument, 
     Ok(repository::load_profile(&mut conn).await?)
 }
 
-enum Write {
+pub(crate) enum Write {
     Basics(Box<ProfileBasics>),
     Preferences(JobPreferences),
     Section(ProfileSection),
@@ -123,6 +123,19 @@ enum Write {
 
 async fn persist(
     app: &AppHandle,
+    state: &AppState,
+    expected_revision: i64,
+    write: Write,
+) -> Result<ProfileDocument, ProfileError> {
+    let document = write_profile(state, expected_revision, write).await?;
+    // Evento apenas invalida caches; o estado persistido é a fonte de verdade.
+    let _ = app.emit(PROFILE_CHANGED_EVENT, document.revision);
+    Ok(document)
+}
+
+/// Grava uma alteração do perfil em transação e devolve o documento já
+/// relido do banco (o que a tela mostra é o que ficou persistido).
+pub(crate) async fn write_profile(
     state: &AppState,
     expected_revision: i64,
     write: Write,
@@ -147,7 +160,7 @@ async fn persist(
     let _writer = state.writer.lock().await;
     let mut transaction = state.database.begin().await.map_err(|_| database_error())?;
     let now = now_millis();
-    let revision = match &write {
+    match &write {
         Write::Basics(value) => {
             repository::save_basics(&mut transaction, expected_revision, value, now).await?
         }
@@ -158,11 +171,13 @@ async fn persist(
             repository::save_section(&mut transaction, expected_revision, value, now).await?
         }
     };
-    let document = repository::load_profile(&mut transaction).await?;
     transaction.commit().await.map_err(|_| database_error())?;
-    // Evento apenas invalida caches; o estado persistido é a fonte de verdade.
-    let _ = app.emit(PROFILE_CHANGED_EVENT, revision);
-    Ok(document)
+    let mut conn = state
+        .database
+        .acquire()
+        .await
+        .map_err(|_| database_error())?;
+    Ok(repository::load_profile(&mut conn).await?)
 }
 
 #[tauri::command]

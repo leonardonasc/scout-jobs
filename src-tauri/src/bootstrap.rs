@@ -56,7 +56,7 @@ pub async fn initialize(app: &AppHandle) -> Result<AppState, BootstrapError> {
     initialize_at(&app_data_dir).await
 }
 
-async fn initialize_at(app_data_dir: &Path) -> Result<AppState, BootstrapError> {
+pub(crate) async fn initialize_at(app_data_dir: &Path) -> Result<AppState, BootstrapError> {
     initialize_at_with_available_space(app_data_dir, None).await
 }
 
