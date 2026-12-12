@@ -210,6 +210,80 @@ pub async fn match_detail(
     Ok(json.and_then(|value| serde_json::from_str(&value).ok()))
 }
 
+/// Filtros do radar de estudos (já validados pelo comando).
+#[derive(Debug, Default)]
+pub struct RadarFilter {
+    /// Vagas descobertas a partir deste instante (ms); `None` = todas.
+    pub since: Option<i64>,
+    pub seniorities: Vec<String>,
+    pub workplace: Option<String>,
+    /// Texto que o título deve conter (já em minúsculas).
+    pub role: String,
+}
+
+/// Monta o radar a partir dos matches guardados das vagas filtradas.
+/// Vagas inelegíveis (exclusões das suas preferências) ficam de fora.
+pub async fn study_radar(
+    state: &AppState,
+    filter: &RadarFilter,
+) -> Result<super::radar::StudyRadar, StoreError> {
+    refresh_matches(state).await?;
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT m.result_json FROM job_matches m JOIN jobs j ON j.id = m.job_id WHERE m.eligibility <> 'ineligible' AND j.status <> 'closed'",
+    );
+    if let Some(since) = filter.since {
+        builder.push(" AND j.first_seen_at >= ").push_bind(since);
+    }
+    if !filter.seniorities.is_empty() {
+        builder.push(" AND COALESCE(j.seniority, 'unknown') IN (");
+        let mut separated = builder.separated(", ");
+        for value in &filter.seniorities {
+            separated.push_bind(value);
+        }
+        separated.push_unseparated(")");
+    }
+    if let Some(workplace) = &filter.workplace {
+        if workplace == "unknown" {
+            builder.push(" AND j.workplace IS NULL");
+        } else {
+            builder.push(" AND j.workplace = ").push_bind(workplace);
+        }
+    }
+    if !filter.role.is_empty() {
+        builder
+            .push(" AND instr(lower(j.title), ")
+            .push_bind(&filter.role)
+            .push(") > 0");
+    }
+    let rows: Vec<String> = builder
+        .build_query_scalar()
+        .fetch_all(&state.database)
+        .await?;
+    let jobs: Vec<Vec<super::radar::JobSkill>> = rows
+        .iter()
+        .map(|json| {
+            let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+            value["requirements"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter(|item| item["kind"] == "skill")
+                        .filter_map(|item| {
+                            Some(super::radar::JobSkill {
+                                name: item["name"].as_str()?.to_string(),
+                                required: item["tier"] == "required",
+                                met: item["status"] == "met",
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect();
+    Ok(super::radar::aggregate(&jobs))
+}
+
 /// Cobertura mínima para o filtro não esconder a vaga.
 pub const FILTER_MIN_COVERAGE: i64 = MIN_COVERAGE as i64;
 
@@ -339,6 +413,53 @@ mod tests {
             .await
             .expect("delete");
         assert!(search("analista").await.is_empty());
+        state.database.close().await;
+    }
+
+    #[tokio::test]
+    async fn radar_uses_stored_matches_and_skips_ineligible_jobs() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let state = crate::bootstrap::initialize_at(root.path())
+            .await
+            .expect("start");
+        write_profile(
+            &state,
+            0,
+            Write::Section(ProfileSection::Skills(vec![Skill {
+                name: "React".into(),
+                visibility: "visible".into(),
+                ..Skill::default()
+            }])),
+        )
+        .await
+        .expect("skills");
+        insert_job(&state, "Dev A", "Requisitos:\n- React\n- Kubernetes").await;
+        insert_job(&state, "Dev B", "Requisitos:\n- Kubernetes").await;
+        let closed = insert_job(&state, "Dev C", "Requisitos:\n- AWS").await;
+        sqlx::query("UPDATE jobs SET status = 'closed' WHERE id = ?")
+            .bind(closed)
+            .execute(&state.database)
+            .await
+            .expect("close");
+
+        let radar = study_radar(&state, &RadarFilter::default())
+            .await
+            .expect("radar");
+        assert_eq!(radar.sample_size, 2, "closed job is not in the sample");
+        assert_eq!(radar.gaps[0].name, "Kubernetes");
+        assert_eq!(radar.gaps[0].jobs, 2);
+        assert_eq!(radar.strengths[0].name, "React");
+
+        let filtered = study_radar(
+            &state,
+            &RadarFilter {
+                role: "dev b".into(),
+                ..RadarFilter::default()
+            },
+        )
+        .await
+        .expect("radar");
+        assert_eq!(filtered.sample_size, 1);
         state.database.close().await;
     }
 }

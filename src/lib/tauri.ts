@@ -320,3 +320,34 @@ export function cancelDataImport(token: string) {
 export function clearProfile() {
   return invoke<RestoreResult>("clear_profile");
 }
+
+export type RadarItem = {
+  name: string;
+  jobs: number;
+  requiredJobs: number;
+  desiredJobs: number;
+  share: number;
+};
+
+/** Radar de estudos calculado sobre as vagas coletadas neste computador. */
+export type StudyRadar = {
+  sampleSize: number;
+  jobsWithSkills: number;
+  smallSample: boolean;
+  gaps: RadarItem[];
+  strengths: RadarItem[];
+};
+
+export function getStudyRadar(
+  days: number,
+  seniorities: string[],
+  workplace: string,
+  role: string,
+): Promise<StudyRadar> {
+  return invoke<StudyRadar>("study_radar", {
+    days: days || null,
+    seniorities,
+    workplace: workplace || null,
+    role,
+  });
+}

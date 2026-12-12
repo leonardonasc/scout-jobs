@@ -6,6 +6,7 @@
 
 pub mod dictionary;
 pub mod extract;
+pub mod radar;
 pub mod store;
 pub mod text;
 

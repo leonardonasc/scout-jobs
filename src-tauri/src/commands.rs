@@ -442,3 +442,35 @@ pub async fn get_job_match(
         .await
         .map_err(|_| database_error())
 }
+
+/// Radar de estudos sobre as vagas coletadas, com filtros de período (dias),
+/// senioridade, modalidade e cargo. Diz o tamanho da amostra usada.
+#[tauri::command]
+pub async fn study_radar(
+    state: State<'_, AppState>,
+    days: Option<i64>,
+    seniorities: Vec<String>,
+    workplace: Option<String>,
+    role: Option<String>,
+) -> Result<crate::matching::radar::StudyRadar, IpcError> {
+    let since = match days {
+        None | Some(0) => None,
+        Some(days) if (1..=3650).contains(&days) => Some(now_millis() - days * 86_400_000),
+        Some(_) => return Err(invalid_input("Período inválido.")),
+    };
+    let filter = crate::matching::store::RadarFilter {
+        since,
+        seniorities: normalize_seniority_filters(seniorities)?,
+        workplace: normalize_job_filter(workplace, &["remote", "hybrid", "onsite", "unknown"])?,
+        role: role
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(100)
+            .collect::<String>()
+            .to_lowercase(),
+    };
+    crate::matching::store::study_radar(&state, &filter)
+        .await
+        .map_err(|_| database_error())
+}

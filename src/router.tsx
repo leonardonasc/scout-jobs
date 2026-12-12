@@ -11,6 +11,7 @@ import {
   PlaceholderPage,
 } from "./features/placeholders/PlaceholderPage";
 import { ProfilePage } from "./features/profile/ProfilePage";
+import { RadarPage } from "./features/radar/RadarPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { SourcesPage } from "./features/sources/SourcesPage";
 import { AppShell } from "./shell/AppShell";
@@ -56,7 +57,7 @@ const profileRoute = createRoute({
 const radarRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/radar",
-  component: () => <PlaceholderPage screen={PLANNED.radar} />,
+  component: RadarPage,
 });
 const sourcesRoute = createRoute({
   getParentRoute: () => rootRoute,

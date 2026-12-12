@@ -32,6 +32,7 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::add_job_source,
             commands::list_jobs,
             commands::get_job_match,
+            commands::study_radar,
             collection_commands::save_source_filters,
             collection_commands::get_source_filters,
             collection_commands::deactivate_source,
