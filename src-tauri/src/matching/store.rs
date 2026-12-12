@@ -299,4 +299,46 @@ mod tests {
         assert_eq!(left, 0);
         state.database.close().await;
     }
+
+    #[tokio::test]
+    async fn search_index_follows_jobs_and_ignores_accents() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let state = crate::bootstrap::initialize_at(root.path())
+            .await
+            .expect("start");
+        let job = insert_job(&state, "Desenvolvedor Back-end", "Atuação com integrações").await;
+        let search = |term: &'static str| {
+            let pool = state.database.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>("SELECT rowid FROM jobs_fts WHERE jobs_fts MATCH ?")
+                    .bind(format!("\"{term}\""))
+                    .fetch_all(&pool)
+                    .await
+                    .expect("search")
+            }
+        };
+        assert_eq!(
+            search("integracoes").await,
+            vec![job],
+            "sem acento acha com acento"
+        );
+        assert_eq!(search("BACK-END").await, vec![job]);
+        sqlx::query("UPDATE jobs SET title = 'Analista de Dados' WHERE id = ?")
+            .bind(job)
+            .execute(&state.database)
+            .await
+            .expect("update");
+        assert!(
+            search("back-end").await.is_empty(),
+            "índice acompanha a edição"
+        );
+        assert_eq!(search("analista").await, vec![job]);
+        sqlx::query("DELETE FROM jobs WHERE id = ?")
+            .bind(job)
+            .execute(&state.database)
+            .await
+            .expect("delete");
+        assert!(search("analista").await.is_empty());
+        state.database.close().await;
+    }
 }

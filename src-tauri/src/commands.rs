@@ -268,11 +268,19 @@ pub async fn list_jobs(
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(group_concat(DISTINCT s.name), ''), COALESCE(group_concat(DISTINCT e.original_url), ''), m.score, m.coverage, m.classification, COALESCE(m.incomplete, 1), m.eligibility FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_matches m ON m.job_id = j.id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id WHERE (",
     );
-    builder
-        .push_bind(&query)
-        .push(" = '' OR instr(lower(j.title || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(j.description_plain, '')), ")
-        .push_bind(&query)
-        .push(") > 0)");
+    if query.chars().count() >= 3 {
+        // Índice de trigramas: sem varrer descrições, ignora acentos.
+        builder
+            .push("j.id IN (SELECT rowid FROM jobs_fts WHERE jobs_fts MATCH ")
+            .push_bind(fts_phrase(&query))
+            .push("))");
+    } else {
+        builder
+            .push_bind(&query)
+            .push(" = '' OR instr(lower(j.title || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(j.description_plain, '')), ")
+            .push_bind(&query)
+            .push(") > 0)");
+    }
     builder.push(" AND (");
     if seniorities.is_empty() {
         builder.push("1 = 1");
@@ -341,6 +349,11 @@ pub async fn list_jobs(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| database_error())
+}
+
+/// Texto da busca como frase FTS5 literal (sem operadores do usuário).
+fn fts_phrase(query: &str) -> String {
+    format!("\"{}\"", query.replace('"', "\"\""))
 }
 
 fn normalize_seniority_filters(values: Vec<String>) -> Result<Vec<String>, IpcError> {

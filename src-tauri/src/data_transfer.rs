@@ -759,7 +759,9 @@ async fn ordered_tables(
 ) -> Result<Vec<String>, TransferError> {
     let names: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM main.sqlite_master WHERE type = 'table'
-           AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' ORDER BY name",
+           AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'
+           -- Índice de busca é derivado de `jobs`: os gatilhos o refazem.
+           AND name NOT LIKE 'jobs_fts%' ORDER BY name",
     )
     .fetch_all(&mut *connection)
     .await?;
