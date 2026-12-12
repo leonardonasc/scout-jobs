@@ -5,6 +5,7 @@ pub mod collectors;
 mod commands;
 pub mod http_client;
 mod pipeline;
+mod profile;
 
 use tauri::Manager;
 
@@ -35,7 +36,11 @@ pub fn run() -> Result<(), tauri::Error> {
             collection_commands::collect_source,
             collection_commands::list_scan_history,
             collection_commands::get_job,
-            collection_commands::open_job_url
+            collection_commands::open_job_url,
+            profile::commands::get_profile,
+            profile::commands::save_profile_basics,
+            profile::commands::save_job_preferences,
+            profile::commands::save_profile_section
         ])
         .run(tauri::generate_context!())
 }

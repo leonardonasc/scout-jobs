@@ -497,7 +497,7 @@ mod tests {
                 index_exists,
                 integrity.as_str()
             ),
-            ("3", 1, 1, true, "ok")
+            ("4", 1, 1, true, "ok")
         );
         let foreign_key_violations: i64 =
             sqlx::query_scalar("SELECT count(*) FROM pragma_foreign_key_check")
@@ -635,7 +635,7 @@ mod tests {
             .fetch_one(&pool)
             .await
             .expect("schema epoch");
-        assert_eq!(value, "3");
+        assert_eq!(value, "4");
     }
 
     #[tokio::test]

@@ -1,0 +1,200 @@
+//! Comandos IPC do perfil: validam no backend, aplicam a escrita em transação
+//! curta com a revisão esperada e devolvem o documento persistido.
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+
+use super::domain::{
+    validate_basics, validate_preferences, validate_section, JobPreferences, ProfileBasics,
+    ProfileDocument, ProfileSection, ValidationError,
+};
+use super::repository::{self, RepositoryError};
+use crate::app_state::AppState;
+
+pub const PROFILE_CHANGED_EVENT: &str = "profile:changed";
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileError {
+    code: &'static str,
+    message: String,
+    retryable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field: Option<String>,
+}
+
+impl From<ValidationError> for ProfileError {
+    fn from(error: ValidationError) -> Self {
+        Self {
+            code: "invalid_input",
+            message: error.message,
+            retryable: false,
+            field: Some(error.field),
+        }
+    }
+}
+
+impl From<RepositoryError> for ProfileError {
+    fn from(error: RepositoryError) -> Self {
+        match error {
+            RepositoryError::Conflict { .. } => Self {
+                code: "revision_conflict",
+                message: "O perfil foi alterado depois que esta tela foi carregada. Recarregue para não sobrescrever as alterações mais recentes.".into(),
+                retryable: false,
+                field: None,
+            },
+            RepositoryError::InUse { field, message } => Self {
+                code: "in_use",
+                message,
+                retryable: false,
+                field: Some(field),
+            },
+            RepositoryError::UnknownReference { field, message } => Self {
+                code: "invalid_reference",
+                message,
+                retryable: false,
+                field: Some(field),
+            },
+            RepositoryError::Corrupt => Self {
+                code: "corrupt_profile",
+                message: "Os dados salvos do perfil não puderam ser lidos. Nada foi alterado.".into(),
+                retryable: false,
+                field: None,
+            },
+            RepositoryError::Database(_) => database_error(),
+        }
+    }
+}
+
+fn database_error() -> ProfileError {
+    ProfileError {
+        code: "database_error",
+        message: "Não foi possível concluir a operação no banco local.".into(),
+        retryable: true,
+        field: None,
+    }
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as i64
+}
+
+fn ensure_revision(expected: i64) -> Result<(), ProfileError> {
+    if expected < 0 {
+        return Err(ValidationError {
+            field: "expectedRevision".into(),
+            message: "Revisão inválida.".into(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_profile(state: State<'_, AppState>) -> Result<ProfileDocument, ProfileError> {
+    let mut conn = state
+        .database
+        .acquire()
+        .await
+        .map_err(|_| database_error())?;
+    Ok(repository::load_profile(&mut conn).await?)
+}
+
+enum Write {
+    Basics(Box<ProfileBasics>),
+    Preferences(JobPreferences),
+    Section(ProfileSection),
+}
+
+async fn persist(
+    app: &AppHandle,
+    state: &AppState,
+    expected_revision: i64,
+    write: Write,
+) -> Result<ProfileDocument, ProfileError> {
+    ensure_revision(expected_revision)?;
+    let payload_bytes = match &write {
+        Write::Basics(value) => serde_json::to_vec(value).map(|v| v.len()),
+        Write::Preferences(value) => serde_json::to_vec(value).map(|v| v.len()),
+        Write::Section(value) => serde_json::to_vec(value).map(|v| v.len()),
+    }
+    .unwrap_or(0) as u64;
+    // Linhas, índices e WAL: margem conservadora sobre o payload.
+    crate::bootstrap::ensure_growth_room(&state.app_data_dir, payload_bytes * 4 + 64 * 1024)
+        .await
+        .map_err(|_| ProfileError {
+            code: "insufficient_space",
+            message: "A cota local ou o espaço livre não comporta esta operação.".into(),
+            retryable: false,
+            field: None,
+        })?;
+
+    let _writer = state.writer.lock().await;
+    let mut transaction = state.database.begin().await.map_err(|_| database_error())?;
+    let now = now_millis();
+    let revision = match &write {
+        Write::Basics(value) => {
+            repository::save_basics(&mut transaction, expected_revision, value, now).await?
+        }
+        Write::Preferences(value) => {
+            repository::save_preferences(&mut transaction, expected_revision, value, now).await?
+        }
+        Write::Section(value) => {
+            repository::save_section(&mut transaction, expected_revision, value, now).await?
+        }
+    };
+    let document = repository::load_profile(&mut transaction).await?;
+    transaction.commit().await.map_err(|_| database_error())?;
+    // Evento apenas invalida caches; o estado persistido é a fonte de verdade.
+    let _ = app.emit(PROFILE_CHANGED_EVENT, revision);
+    Ok(document)
+}
+
+#[tauri::command]
+pub async fn save_profile_basics(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    expected_revision: i64,
+    basics: ProfileBasics,
+) -> Result<ProfileDocument, ProfileError> {
+    let basics = validate_basics(basics)?;
+    persist(
+        &app,
+        &state,
+        expected_revision,
+        Write::Basics(Box::new(basics)),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn save_job_preferences(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    expected_revision: i64,
+    preferences: JobPreferences,
+) -> Result<ProfileDocument, ProfileError> {
+    let preferences = validate_preferences(preferences)?;
+    persist(
+        &app,
+        &state,
+        expected_revision,
+        Write::Preferences(preferences),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn save_profile_section(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    expected_revision: i64,
+    section: ProfileSection,
+) -> Result<ProfileDocument, ProfileError> {
+    let section = validate_section(section)?;
+    persist(&app, &state, expected_revision, Write::Section(section)).await
+}
