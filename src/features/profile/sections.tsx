@@ -912,12 +912,6 @@ export function CertificationsSection(props: SectionProps) {
             onChange={(issuedAt) => update({ issuedAt })}
           />
           <TextField
-            label="Validade"
-            type="month"
-            value={item.expiresAt}
-            onChange={(expiresAt) => update({ expiresAt })}
-          />
-          <TextField
             label="URL da credencial"
             type="url"
             value={item.credentialUrl}
