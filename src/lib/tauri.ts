@@ -49,6 +49,7 @@ export type JobListItem = {
   matchClassification: string | null;
   matchIncomplete: boolean;
   matchEligibility: "eligible" | "ineligible" | "unknown" | null;
+  matchBestDirection: string | null;
 };
 
 export type MatchCriterion = {
@@ -78,6 +79,8 @@ export type MatchDetail = {
   incompleteReasons: string[];
   criteria: MatchCriterion[];
   requirements: MatchRequirement[];
+  directions: { name: string; score: number | null; focusHits: string[] }[];
+  bestDirection: string | null;
   algorithmVersion: number;
   dictionaryVersion: number;
 };
@@ -125,6 +128,7 @@ export type JobDetail = Omit<
   | "matchClassification"
   | "matchIncomplete"
   | "matchEligibility"
+  | "matchBestDirection"
 > & {
   countryCode: string | null;
   lastSeenAt: number;

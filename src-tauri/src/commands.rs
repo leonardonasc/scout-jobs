@@ -60,6 +60,8 @@ pub struct JobListItem {
     pub match_classification: Option<String>,
     pub match_incomplete: bool,
     pub match_eligibility: Option<String>,
+    /// Direcionamento de carreira com a maior nota (quando há mais de um).
+    pub match_best_direction: Option<String>,
 }
 
 #[tauri::command]
@@ -266,7 +268,7 @@ pub async fn list_jobs(
         .collect::<String>()
         .to_lowercase();
     let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(group_concat(DISTINCT s.name), ''), COALESCE(group_concat(DISTINCT e.original_url), ''), m.score, m.coverage, m.classification, COALESCE(m.incomplete, 1), m.eligibility FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_matches m ON m.job_id = j.id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id WHERE (",
+        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(group_concat(DISTINCT s.name), ''), COALESCE(group_concat(DISTINCT e.original_url), ''), m.score, m.coverage, m.classification, COALESCE(m.incomplete, 1), m.eligibility, json_extract(m.result_json, '$.bestDirection') FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_matches m ON m.job_id = j.id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id WHERE (",
     );
     if query.chars().count() >= 3 {
         // Índice de trigramas: sem varrer descrições, ignora acentos.
@@ -345,6 +347,7 @@ pub async fn list_jobs(
                 match_classification: row.try_get(15)?,
                 match_incomplete: row.try_get::<i64, _>(16)? != 0,
                 match_eligibility: row.try_get(17)?,
+                match_best_direction: row.try_get(18)?,
             })
         })
         .collect::<Result<Vec<_>, _>>()

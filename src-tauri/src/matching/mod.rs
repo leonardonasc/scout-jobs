@@ -19,7 +19,7 @@ use extract::{Tier, LANGUAGE_LEVELS};
 use text::{contains_term, fold, role_tokens};
 
 /// Muda quando a regra de pontuação muda: invalida o cache.
-pub const ALGORITHM_VERSION: u32 = 1;
+pub const ALGORITHM_VERSION: u32 = 2;
 /// Abaixo desta cobertura o resultado é marcado "análise incompleta".
 pub const MIN_COVERAGE: u8 = 50;
 
@@ -123,8 +123,28 @@ pub struct MatchResult {
     pub incomplete_reasons: Vec<String>,
     pub criteria: Vec<CriterionResult>,
     pub requirements: Vec<RequirementResult>,
+    /// Nota da vaga para cada direcionamento de carreira (cargos-alvo próprios).
+    pub directions: Vec<DirectionScore>,
+    /// Direcionamento com a maior nota, quando há mais de um.
+    pub best_direction: Option<String>,
     pub algorithm_version: u32,
     pub dictionary_version: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectionScore {
+    pub name: String,
+    pub score: Option<u8>,
+    /// Competências de foco do direcionamento que a vaga pede.
+    pub focus_hits: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct DirectionFacts {
+    name: String,
+    roles: Vec<String>,
+    focus: Vec<String>,
 }
 
 /// Fatos do perfil já normalizados para comparar.
@@ -144,6 +164,7 @@ pub struct ProfileFacts {
     degree: Option<u8>,
     languages: Vec<(String, usize)>,
     exclusions: Vec<String>,
+    directions: Vec<DirectionFacts>,
 }
 
 impl ProfileFacts {
@@ -202,10 +223,24 @@ impl ProfileFacts {
             .filter_map(|value| SENIORITIES.iter().position(|item| item == value))
             .collect();
         for direction in &document.directions {
-            facts
-                .roles
-                .extend(direction.roles.iter().map(|role| fold(role)));
-            facts.roles.push(fold(&direction.name));
+            let mut roles: Vec<String> = direction.roles.iter().map(|role| fold(role)).collect();
+            roles.push(fold(&direction.name));
+            roles.retain(|role| !role_tokens(role).is_empty());
+            roles.sort();
+            roles.dedup();
+            facts.roles.extend(roles.iter().cloned());
+            let mut focus: Vec<String> = direction
+                .focus_skills
+                .iter()
+                .map(|skill| canonical(skill))
+                .collect();
+            focus.sort();
+            focus.dedup();
+            facts.directions.push(DirectionFacts {
+                name: direction.name.trim().to_string(),
+                roles,
+                focus,
+            });
         }
         if facts.roles.is_empty() {
             if let Some(headline) = &document.basics.headline {
@@ -318,7 +353,58 @@ fn status_score(status: Status) -> u32 {
     }
 }
 
+/// Avalia a vaga contra o perfil todo e contra cada direcionamento.
 pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> MatchResult {
+    let mut result = evaluate_base(facts, job, weights);
+    if facts.directions.is_empty() {
+        return result;
+    }
+    let asked: BTreeSet<String> = result
+        .requirements
+        .iter()
+        .filter(|item| item.kind == "skill")
+        .map(|item| canonical(&item.name))
+        .collect();
+    result.directions = facts
+        .directions
+        .iter()
+        .map(|direction| {
+            let mut scoped = facts.clone();
+            scoped.roles = direction.roles.clone();
+            scoped.directions.clear();
+            let scored = evaluate_base(&scoped, job, weights);
+            DirectionScore {
+                name: direction.name.clone(),
+                score: scored.score,
+                focus_hits: result
+                    .requirements
+                    .iter()
+                    .filter(|item| {
+                        item.kind == "skill"
+                            && direction.focus.contains(&canonical(&item.name))
+                            && asked.contains(&canonical(&item.name))
+                    })
+                    .map(|item| item.name.clone())
+                    .collect(),
+            }
+        })
+        .collect();
+    if result.directions.len() > 1 {
+        result.best_direction = result
+            .directions
+            .iter()
+            .filter(|direction| direction.score.is_some())
+            // Empate: vale a ordem de prioridade (a primeira cadastrada).
+            .fold(None::<&DirectionScore>, |best, item| match best {
+                Some(current) if current.score >= item.score => Some(current),
+                _ => Some(item),
+            })
+            .map(|direction| direction.name.clone());
+    }
+    result
+}
+
+fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> MatchResult {
     let description = job.description.as_deref().unwrap_or("");
     let requirements = extract::extract(&job.title, description);
     let tier_weight = |tier: Tier| match tier {
@@ -666,6 +752,8 @@ pub fn evaluate(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Matc
         incomplete_reasons,
         criteria,
         requirements: results,
+        directions: Vec::new(),
+        best_direction: None,
         algorithm_version: ALGORITHM_VERSION,
         dictionary_version: dictionary::DICTIONARY_VERSION,
     }

@@ -230,6 +230,9 @@ export function JobsPage() {
                       <p>
                         {job.company ?? "Empresa não informada pela fonte"}
                         {job.location ? ` · ${job.location}` : ""}
+                        {job.matchBestDirection
+                          ? ` · Melhor para ${job.matchBestDirection}`
+                          : ""}
                       </p>
                     </div>
                     <div className="job-badges">

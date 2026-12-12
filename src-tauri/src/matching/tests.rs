@@ -282,3 +282,51 @@ fn classification_bands() {
     assert_eq!(classification(25), "baixa");
     assert_eq!(classification(24), "muito baixa");
 }
+
+#[test]
+fn each_direction_gets_its_own_score_and_focus_hits() {
+    let mut document = profile();
+    document.directions = vec![
+        CareerDirection {
+            name: "Frontend".into(),
+            roles: vec!["Desenvolvedor Frontend".into()],
+            focus_skills: vec!["react".into()],
+            ..CareerDirection::default()
+        },
+        CareerDirection {
+            name: "Full Stack".into(),
+            roles: vec!["Desenvolvedor Full Stack".into()],
+            focus_skills: vec!["Node".into(), "Kubernetes".into()],
+            ..CareerDirection::default()
+        },
+    ];
+    let facts = ProfileFacts::from_document(&document, TODAY);
+    let result = evaluate(&facts, &job(DESCRIPTION), &Weights::default());
+    let score = |name: &str| {
+        result
+            .directions
+            .iter()
+            .find(|direction| direction.name == name)
+            .unwrap()
+            .clone()
+    };
+    let frontend = score("Frontend");
+    let full_stack = score("Full Stack");
+    assert!(
+        full_stack.score > frontend.score,
+        "title matches Full Stack"
+    );
+    assert_eq!(result.best_direction.as_deref(), Some("Full Stack"));
+    assert_eq!(frontend.focus_hits, vec!["React"]);
+    assert_eq!(full_stack.focus_hits, vec!["Node.js", "Kubernetes"]);
+    // Nota geral usa todos os cargos-alvo: igual à melhor direção.
+    assert_eq!(result.score, full_stack.score);
+}
+
+#[test]
+fn single_direction_has_no_best_label() {
+    let facts = ProfileFacts::from_document(&profile(), TODAY);
+    let result = evaluate(&facts, &job(DESCRIPTION), &Weights::default());
+    assert_eq!(result.directions.len(), 1);
+    assert_eq!(result.best_direction, None);
+}
