@@ -15,6 +15,7 @@ import {
   newSkill,
   parseMoneyToCents,
   preferencesToForm,
+  rebaseDraft,
   removeAt,
   sameDraft,
   splitComma,
@@ -158,5 +159,32 @@ describe("error labels", () => {
     );
     expect(describeField("links.github")).toBe("GitHub");
     expect(describeField(undefined)).toBeNull();
+  });
+});
+
+describe("rebaseDraft", () => {
+  const sent = [{ key: "a", id: null, name: "Alfa" }];
+  const saved = [{ key: "x", id: 10, name: "Alfa" }];
+
+  test("sem edições durante a gravação, vale o que o banco devolveu", () => {
+    expect(rebaseDraft(sent, sent, saved)).toBe(saved);
+  });
+
+  test("edições feitas durante a gravação ficam e recebem o id salvo", () => {
+    const current = [
+      { key: "a", id: null, name: "Alfa Ltda" },
+      { key: "b", id: null, name: "Nova" },
+    ];
+    expect(rebaseDraft(current, sent, saved)).toEqual([
+      { key: "a", id: 10, name: "Alfa Ltda" },
+      { key: "b", id: null, name: "Nova" },
+    ]);
+  });
+
+  test("formulário simples mantém o que foi digitado", () => {
+    const current = { name: "Pessoa Exem" };
+    expect(rebaseDraft(current, { name: "Pessoa" }, { name: "Pessoa" })).toBe(
+      current,
+    );
   });
 });

@@ -2,7 +2,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AlertCircle, RefreshCw, Save, ShieldCheck } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  LoaderCircle,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getIpcErrorMessage, isIpcError } from "@/lib/tauri";
@@ -11,7 +18,7 @@ import {
   PROFILE_CHANGED_EVENT,
   type ProfileDocument,
   type ProfileWrite,
-  saveProfile,
+  saveProfileBundle,
 } from "./api.ts";
 import {
   type DraftEntry,
@@ -24,6 +31,7 @@ import {
   type ImportReview,
   reviewToPatch,
 } from "./importModel.ts";
+import { RevisionTracker } from "./saveModel.ts";
 import {
   BasicsSection,
   CertificationsSection,
@@ -52,7 +60,16 @@ const NAV_ITEMS = [
 ] as const;
 
 const LEAVE_MESSAGE =
-  "Há alterações não salvas no perfil. Sair agora descarta essas alterações.";
+  "Algumas alterações do perfil não puderam ser salvas. Sair agora descarta essas alterações.";
+
+/** Espera após a última edição antes do salvamento automático. */
+const AUTOSAVE_DELAY_MS = 1500;
+
+type Waiter = {
+  write: ProfileWrite;
+  resolve: (document: ProfileDocument) => void;
+  reject: (error: unknown) => void;
+};
 
 /**
  * Registro das seções com rascunho: alimenta "Salvar tudo" e os avisos ao
@@ -135,11 +152,21 @@ function sectionCount(document: ProfileDocument, id: string): number | null {
   }
 }
 
-function useLeaveGuards(dirty: boolean) {
+/**
+ * Ao sair da tela ou fechar a janela, salva o que estiver pendente. Só
+ * pergunta se algo não pôde ser salvo (campo inválido, conflito, erro).
+ */
+function useLeaveGuards(dirty: boolean, flush: () => Promise<boolean>) {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
   useBlocker({
-    shouldBlockFn: () => dirtyRef.current && !window.confirm(LEAVE_MESSAGE),
+    shouldBlockFn: async () => {
+      if (!dirtyRef.current) return false;
+      if (await flushRef.current()) return false;
+      return !window.confirm(LEAVE_MESSAGE);
+    },
     enableBeforeUnload: () => dirtyRef.current,
   });
   useEffect(() => {
@@ -148,7 +175,8 @@ function useLeaveGuards(dirty: boolean) {
     let disposed = false;
     try {
       void getCurrentWindow()
-        .onCloseRequested((event) => {
+        .onCloseRequested(async (event) => {
+          if (await flushRef.current()) return;
           if (!window.confirm(LEAVE_MESSAGE)) event.preventDefault();
         })
         .then((stop) => {
@@ -184,14 +212,16 @@ export function ProfilePage() {
     staleTime: Number.POSITIVE_INFINITY,
   });
 
-  // Revisão sobre a qual os rascunhos desta tela foram montados. Só avança
-  // com saves desta tela; qualquer alteração externa gera conflito no backend.
-  const knownRevision = useRef<number | null>(null);
+  // Revisão que esta tela conhece; distingue nossos salvamentos de
+  // alterações feitas em outra janela ou pela tela de Configurações.
+  const tracker = useRef(new RevisionTracker());
   const [baseline, setBaseline] = useState<{
     document: ProfileDocument;
     loadKey: number;
   } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [externalChange, setExternalChange] = useState(false);
   const [listenerError, setListenerError] = useState(false);
@@ -200,40 +230,14 @@ export function ProfilePage() {
   const patchSeq = useRef(0);
 
   const { registry, entries, dirtyIds } = useDraftRegistry();
-  const [savingAll, setSavingAll] = useState(false);
-  useLeaveGuards(dirtyIds.length > 0);
-
-  const saveAll = useCallback(async () => {
-    setSavingAll(true);
-    try {
-      for (const id of dirtyIds) {
-        const entry = entries.current.get(id);
-        if (!entry?.dirty) continue;
-        const ok = await entry.save();
-        if (!ok) {
-          document
-            .getElementById(id)
-            ?.scrollIntoView({ behavior: "smooth", block: "start" });
-          return;
-        }
-      }
-    } finally {
-      setSavingAll(false);
-    }
-  }, [dirtyIds, entries]);
-
-  const discardAll = useCallback(() => {
-    for (const id of dirtyIds) entries.current.get(id)?.discard();
-  }, [dirtyIds, entries]);
-
-  const applyImport = useCallback((review: ImportReview) => {
-    patchSeq.current += 1;
-    setPatch(reviewToPatch(review, patchSeq.current));
-  }, []);
+  const dirtyRef = useRef(dirtyIds);
+  dirtyRef.current = dirtyIds;
+  const conflictRef = useRef(conflict);
+  conflictRef.current = conflict;
 
   useEffect(() => {
     if (profile.data && baseline === null) {
-      knownRevision.current = profile.data.revision;
+      tracker.current.load(profile.data.revision);
       setBaseline({ document: profile.data, loadKey: 1 });
     }
   }, [profile.data, baseline]);
@@ -245,9 +249,10 @@ export function ProfilePage() {
       networkMode: "always",
       staleTime: 0,
     });
-    knownRevision.current = document.revision;
+    tracker.current.load(document.revision);
     setConflict(false);
     setExternalChange(false);
+    setBlocked(false);
     // Recarregar remonta as seções: o patch já aplicado não deve voltar.
     setPatch(null);
     setBaseline((current) => ({
@@ -256,34 +261,139 @@ export function ProfilePage() {
     }));
   }, [queryClient]);
 
-  const save = useCallback(
-    async (write: ProfileWrite) => {
-      if (knownRevision.current === null) {
-        throw new Error("O perfil ainda não foi carregado.");
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  // Alteração externa: sem edições pendentes recarrega sozinho; com edições,
+  // avisa e só recarrega se a pessoa pedir.
+  const onExternalChange = useCallback(() => {
+    if (dirtyRef.current.length === 0) void reloadRef.current();
+    else setExternalChange(true);
+  }, []);
+
+  // Seções em coleta: cada save() entra no mesmo envio.
+  const collecting = useRef<Waiter[] | null>(null);
+
+  const send = useCallback(
+    async (waiters: Waiter[]) => {
+      if (waiters.length === 0) return;
+      const expected = tracker.current.known;
+      if (expected === null) {
+        const error = new Error("O perfil ainda não foi carregado.");
+        for (const waiter of waiters) waiter.reject(error);
+        return;
       }
-      setSaving(true);
+      tracker.current.start();
+      let external = false;
       try {
-        const document = await saveProfile(knownRevision.current, write);
-        knownRevision.current = document.revision;
+        const document = await saveProfileBundle(
+          expected,
+          waiters.map((waiter) => waiter.write),
+        );
+        external = tracker.current.finish(document.revision);
         queryClient.setQueryData(PROFILE_QUERY_KEY, document);
-        return document;
+        for (const waiter of waiters) waiter.resolve(document);
       } catch (error) {
+        external = tracker.current.finish();
         if (isIpcError(error) && error.code === "revision_conflict") {
           setConflict(true);
         }
-        throw error;
-      } finally {
-        setSaving(false);
+        for (const waiter of waiters) waiter.reject(error);
       }
+      if (external) onExternalChange();
     },
-    [queryClient],
+    [queryClient, onExternalChange],
   );
+
+  const save = useCallback(
+    (write: ProfileWrite) =>
+      new Promise<ProfileDocument>((resolve, reject) => {
+        const waiter = { write, resolve, reject };
+        if (collecting.current) collecting.current.push(waiter);
+        else void send([waiter]);
+      }),
+    [send],
+  );
+
+  // Um salvamento por vez; pedidos durante um envio entram na fila.
+  const queue = useRef<Promise<boolean>>(Promise.resolve(true));
+  const saveAll = useCallback(
+    (silent: boolean): Promise<boolean> => {
+      const run = async () => {
+        const ids = dirtyRef.current;
+        if (ids.length === 0) return true;
+        if (conflictRef.current) return false;
+        setSaving(true);
+        const waiters: Waiter[] = [];
+        collecting.current = waiters;
+        let results: Promise<boolean>[];
+        try {
+          // As seções chamam save() de forma síncrona: tudo entra em `waiters`.
+          results = ids.map(
+            (id) =>
+              entries.current.get(id)?.save(silent) ?? Promise.resolve(true),
+          );
+        } finally {
+          collecting.current = null;
+        }
+        await send(waiters);
+        const ok = (await Promise.all(results)).every(Boolean);
+        setSaving(false);
+        setBlocked(!ok);
+        if (ok) setSavedAt(Date.now());
+        else if (!silent) {
+          const failed = ids.find((id) => entries.current.get(id)?.dirty);
+          if (failed)
+            document
+              .getElementById(failed)
+              ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        return ok;
+      };
+      queue.current = queue.current.then(run, run);
+      return queue.current;
+    },
+    [entries, send],
+  );
+
+  const discardAll = useCallback(() => {
+    for (const id of dirtyIds) entries.current.get(id)?.discard();
+    setBlocked(false);
+  }, [dirtyIds, entries]);
+
+  const applyImport = useCallback((review: ImportReview) => {
+    patchSeq.current += 1;
+    setPatch(reviewToPatch(review, patchSeq.current));
+  }, []);
+
+  useLeaveGuards(dirtyIds.length > 0, () => saveAll(false));
+
+  // Autosave: reinicia a espera a cada edição dentro das seções.
+  const timer = useRef<number | undefined>(undefined);
+  const scheduleAutosave = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      if (dirtyRef.current.length > 0 && !conflictRef.current)
+        void saveAll(true);
+    }, AUTOSAVE_DELAY_MS);
+  }, [saveAll]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  // Mudanças que não passam por digitação (importação, descartar) também.
+  const pendingKey = dirtyIds.join(",");
+  useEffect(() => {
+    if (pendingKey !== "") scheduleAutosave();
+  }, [pendingKey, scheduleAutosave]);
+  // "Salvo" some depois de alguns segundos.
+  useEffect(() => {
+    if (savedAt === null) return;
+    const id = window.setTimeout(() => setSavedAt(null), 2500);
+    return () => window.clearTimeout(id);
+  }, [savedAt]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let disposed = false;
     void listen<number>(PROFILE_CHANGED_EVENT, (event) => {
-      if (event.payload !== knownRevision.current) setExternalChange(true);
+      if (tracker.current.observe(event.payload)) onExternalChange();
     })
       .then((stop) => {
         if (disposed) stop();
@@ -294,10 +404,11 @@ export function ProfilePage() {
       disposed = true;
       unlisten?.();
     };
-  }, []);
+  }, [onExternalChange]);
 
   const latest = profile.data ?? baseline?.document;
-  const locked = saving || conflict;
+  // Editar continua liberado durante o salvamento; só um conflito trava.
+  const locked = conflict;
   const pending = dirtyIds.length;
   const activeSection = useActiveSection(baseline !== null);
   const titles = dirtyIds
@@ -309,12 +420,12 @@ export function ProfilePage() {
     function onKey(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        if (pending > 0 && !savingAll && !locked) void saveAll();
+        if (pending > 0 && !locked) void saveAll(false);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pending, savingAll, locked, saveAll]);
+  }, [pending, locked, saveAll]);
 
   return (
     <DraftRegistryContext.Provider value={registry}>
@@ -325,7 +436,7 @@ export function ProfilePage() {
             <h1>Meu contexto</h1>
             <p className="page-lede">
               Base do matching e dos currículos, guardada só neste computador.
-              Alterações ficam como rascunho até você salvar.
+              Alterações são salvas sozinhas pouco depois de você editar.
             </p>
           </div>
           <span className="profile-updated">
@@ -351,12 +462,22 @@ export function ProfilePage() {
               {conflict
                 ? "O perfil mudou depois que esta tela foi carregada. Nada foi sobrescrito."
                 : "O perfil foi alterado em outra janela."}{" "}
-              Recarregar descarta as edições não salvas desta tela.
+              {pending > 0
+                ? "Suas edições pendentes continuam na tela; recarregar as descarta."
+                : ""}
             </span>
             <Button
               className="secondary-button"
               type="button"
-              onClick={() => void reload()}
+              onClick={() => {
+                if (
+                  pending === 0 ||
+                  window.confirm(
+                    "Recarregar o perfil descarta as edições não salvas desta tela. Continuar?",
+                  )
+                )
+                  void reload();
+              }}
             >
               <RefreshCw size={14} />
               Recarregar perfil
@@ -407,7 +528,13 @@ export function ProfilePage() {
                 </span>
               </p>
             </nav>
-            <div className="profile-sections" key={baseline.loadKey}>
+            <div
+              className="profile-sections"
+              key={baseline.loadKey}
+              onInputCapture={scheduleAutosave}
+              onClickCapture={scheduleAutosave}
+              onKeyUpCapture={scheduleAutosave}
+            >
               <ImportPanel
                 document={latest}
                 locked={locked}
@@ -471,46 +598,73 @@ export function ProfilePage() {
           </div>
         )}
 
-        {pending > 0 && (
+        {(pending > 0 || saving || savedAt !== null) && (
           <section
             className="profile-savebar"
-            aria-label="Alterações não salvas"
+            aria-label="Salvamento do perfil"
             aria-live="polite"
+            data-state={saving ? "saving" : pending > 0 ? "pending" : "saved"}
           >
-            <span className="profile-savebar-dot" aria-hidden="true" />
+            {saving ? (
+              <LoaderCircle
+                className="profile-savebar-icon spin"
+                size={15}
+                aria-hidden="true"
+              />
+            ) : pending > 0 ? (
+              <span className="profile-savebar-dot" aria-hidden="true" />
+            ) : (
+              <Check
+                className="profile-savebar-icon"
+                size={15}
+                aria-hidden="true"
+              />
+            )}
             <p>
               <strong>
-                {pending === 1
-                  ? "1 seção com alterações não salvas"
-                  : `${pending} seções com alterações não salvas`}
+                {saving
+                  ? "Salvando…"
+                  : pending === 0
+                    ? "Tudo salvo"
+                    : blocked
+                      ? "Há campos a revisar antes de salvar"
+                      : pending === 1
+                        ? "1 seção com alterações"
+                        : `${pending} seções com alterações`}
               </strong>
-              <span>{titles}</span>
+              {pending > 0 && !saving && <span>{titles}</span>}
             </p>
-            <Button
-              className="secondary-button"
-              type="button"
-              disabled={savingAll}
-              onClick={() => {
-                if (
-                  window.confirm("Descartar todas as alterações não salvas?")
-                ) {
-                  discardAll();
-                }
-              }}
-            >
-              Descartar tudo
-            </Button>
-            <Button
-              className="secondary-button primary"
-              type="button"
-              disabled={savingAll || locked}
-              onClick={() => void saveAll()}
-              aria-keyshortcuts="Control+S"
-            >
-              <Save size={14} />
-              {savingAll ? "Salvando…" : "Salvar tudo"}
-              <kbd>Ctrl S</kbd>
-            </Button>
+            {pending > 0 && (
+              <>
+                <Button
+                  className="secondary-button"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Descartar todas as alterações não salvas?",
+                      )
+                    ) {
+                      discardAll();
+                    }
+                  }}
+                >
+                  Descartar
+                </Button>
+                <Button
+                  className="secondary-button primary"
+                  type="button"
+                  disabled={saving || locked}
+                  onClick={() => void saveAll(false)}
+                  aria-keyshortcuts="Control+S"
+                >
+                  <Save size={14} />
+                  Salvar tudo
+                  <kbd>Ctrl S</kbd>
+                </Button>
+              </>
+            )}
           </section>
         )}
       </div>

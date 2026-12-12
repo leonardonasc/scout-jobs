@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowDown, ArrowUp, Check, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import {
   createContext,
   type FormEvent,
@@ -9,7 +9,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button } from "@/components/ui/button";
 import { getIpcErrorMessage } from "@/lib/tauri";
 import type { ProfileDocument, ProfileWrite, Visibility } from "./api.ts";
 import { describeField, FormError, VISIBILITY_OPTIONS } from "./model.ts";
@@ -258,8 +257,12 @@ export type DraftEntry = {
   id: string;
   title: string;
   dirty: boolean;
-  /** Valida e salva; devolve false se a seção ficou com erro. */
-  save: () => Promise<boolean>;
+  /**
+   * Valida e salva; devolve false se a seção ficou com erro. Em modo
+   * silencioso (autosave) campos inválidos só adiam o salvamento, sem
+   * mover o foco nem abrir avisos do navegador.
+   */
+  save: (silent: boolean) => Promise<boolean>;
   discard: () => void;
 };
 
@@ -277,8 +280,8 @@ type SectionState = {
 };
 
 /**
- * Cartão de seção com formulário próprio: salva somente esta seção, mostra
- * alterações pendentes, erros estruturados e confirmação acessível.
+ * Cartão de seção: mantém o rascunho, mostra alterações pendentes e erros
+ * estruturados. Salvar é feito pela barra global (todas as seções juntas).
  */
 export function SectionCard({
   id,
@@ -286,7 +289,6 @@ export function SectionCard({
   description,
   icon,
   dirty,
-  locked,
   onSubmit,
   onDiscard,
   children,
@@ -297,7 +299,8 @@ export function SectionCard({
   description: string;
   icon: ReactNode;
   dirty: boolean;
-  locked: boolean;
+  /** Mantido por compatibilidade; salvar fica na barra global. */
+  locked?: boolean;
   onSubmit: () => Promise<void>;
   onDiscard: () => void;
   children: ReactNode;
@@ -346,8 +349,9 @@ export function SectionCard({
       id,
       title,
       dirty,
-      save: async () => {
+      save: async (silent) => {
         const form = formRef.current;
+        if (silent && form && !form.checkValidity()) return false;
         if (form && !form.reportValidity()) {
           setState({
             pending: false,
@@ -384,31 +388,11 @@ export function SectionCard({
         ref={formRef}
       >
         {children}
-        <div className="profile-section-footer">
-          {footerNote && <small>{footerNote}</small>}
-          <div className="profile-status" aria-live="polite">
-            {state.savedAt !== null && !dirty && (
-              <span className="profile-saved">
-                <Check size={13} /> Salvo
-              </span>
-            )}
+        {footerNote && (
+          <div className="profile-section-footer">
+            <small>{footerNote}</small>
           </div>
-          <Button
-            className="secondary-button"
-            type="button"
-            onClick={discard}
-            disabled={!dirty || state.pending}
-          >
-            Descartar
-          </Button>
-          <Button
-            className="secondary-button primary"
-            type="submit"
-            disabled={!dirty || state.pending || locked}
-          >
-            {state.pending ? "Salvando…" : "Salvar seção"}
-          </Button>
-        </div>
+        )}
         {state.error && (
           <p className="query-error inline-error" role="alert">
             <AlertCircle size={16} />

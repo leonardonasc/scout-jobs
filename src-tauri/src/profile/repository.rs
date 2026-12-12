@@ -438,6 +438,11 @@ pub async fn save_basics(
     now: i64,
 ) -> Result<i64> {
     let revision = bump_revision(conn, expected, now).await?;
+    apply_basics(conn, basics).await?;
+    Ok(revision)
+}
+
+async fn apply_basics(conn: &mut SqliteConnection, basics: &ProfileBasics) -> Result<()> {
     sqlx::query(
         "UPDATE profiles SET full_name = ?, headline = ?, summary = ?, email = ?, phone = ?, city = ?, region = ?, country_code = ?, links_json = ?, seniority = ?, free_context = ?, visibility_json = ? WHERE id = ?",
     )
@@ -456,7 +461,7 @@ pub async fn save_basics(
     .bind(PROFILE_ID)
     .execute(&mut *conn)
     .await?;
-    Ok(revision)
+    Ok(())
 }
 
 pub async fn save_preferences(
@@ -466,6 +471,15 @@ pub async fn save_preferences(
     now: i64,
 ) -> Result<i64> {
     let revision = bump_revision(conn, expected, now).await?;
+    apply_preferences(conn, preferences, now).await?;
+    Ok(revision)
+}
+
+async fn apply_preferences(
+    conn: &mut SqliteConnection,
+    preferences: &JobPreferences,
+    now: i64,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO job_preferences (profile_id, workplaces_json, seniorities_json, regions_json, remote_brazil, contract_types_json, salary_min, salary_max, salary_currency, salary_period, exclusions_json, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -485,7 +499,7 @@ pub async fn save_preferences(
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    Ok(revision)
+    Ok(())
 }
 
 pub async fn save_section(
@@ -495,6 +509,15 @@ pub async fn save_section(
     now: i64,
 ) -> Result<i64> {
     let revision = bump_revision(conn, expected, now).await?;
+    apply_section(conn, section, now).await?;
+    Ok(revision)
+}
+
+async fn apply_section(
+    conn: &mut SqliteConnection,
+    section: &ProfileSection,
+    now: i64,
+) -> Result<()> {
     match section {
         ProfileSection::Directions(items) => save_directions(conn, items, now).await?,
         ProfileSection::Experiences(items) => save_experiences(conn, items, now).await?,
@@ -503,6 +526,30 @@ pub async fn save_section(
         ProfileSection::Certifications(items) => save_certifications(conn, items, now).await?,
         ProfileSection::Languages(items) => save_languages(conn, items, now).await?,
         ProfileSection::Skills(items) => save_skills(conn, items, now).await?,
+    }
+    Ok(())
+}
+
+/// Grava várias partes do perfil com uma única revisão. As seções entram na
+/// ordem em que chegam (o comando já as ordena: experiências e projetos antes
+/// das competências, cujas evidências podem apontar para eles).
+pub async fn save_bundle(
+    conn: &mut SqliteConnection,
+    expected: i64,
+    basics: Option<&ProfileBasics>,
+    preferences: Option<&JobPreferences>,
+    sections: &[ProfileSection],
+    now: i64,
+) -> Result<i64> {
+    let revision = bump_revision(conn, expected, now).await?;
+    if let Some(basics) = basics {
+        apply_basics(conn, basics).await?;
+    }
+    if let Some(preferences) = preferences {
+        apply_preferences(conn, preferences, now).await?;
+    }
+    for section in sections {
+        apply_section(conn, section, now).await?;
     }
     Ok(revision)
 }

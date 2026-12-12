@@ -517,3 +517,85 @@ async fn profile_survives_closing_and_reopening_the_database() {
     assert_eq!(document.experiences[0].stacks, vec!["Rust"]);
     reopened.database.close().await;
 }
+
+#[tokio::test]
+async fn bundle_saves_every_changed_part_with_one_revision() {
+    use super::commands::{validate_bundle, write_profile, Bundle, Write};
+    let root = tempfile::tempdir().expect("temp dir");
+    let state = crate::bootstrap::initialize_at(root.path())
+        .await
+        .expect("start");
+    let bundle = validate_bundle(Bundle {
+        basics: Some(ProfileBasics {
+            full_name: "Pessoa Exemplo".into(),
+            ..ProfileBasics::default()
+        }),
+        preferences: None,
+        // Fora de ordem de propósito: competências antes de experiências.
+        sections: vec![
+            ProfileSection::Skills(vec![Skill {
+                name: "Rust".into(),
+                visibility: "visible".into(),
+                ..Skill::default()
+            }]),
+            ProfileSection::Experiences(vec![experience("Empresa Alfa", &["Rust"])]),
+        ],
+    })
+    .expect("valid bundle");
+    let document = write_profile(&state, 0, Write::Bundle(Box::new(bundle)))
+        .await
+        .expect("save bundle");
+    assert_eq!(document.revision, 1, "one save, one revision");
+    assert_eq!(document.basics.full_name, "Pessoa Exemplo");
+    assert_eq!((document.skills.len(), document.experiences.len()), (1, 1));
+
+    // Segundo salvamento em sequência usa a revisão devolvida: sem falso conflito.
+    let next = validate_bundle(Bundle {
+        sections: vec![ProfileSection::Skills(vec![])],
+        ..Bundle::default()
+    })
+    .expect("valid");
+    let document = write_profile(&state, document.revision, Write::Bundle(Box::new(next)))
+        .await
+        .expect("second save");
+    assert_eq!(document.revision, 2);
+
+    // Revisão antiga continua sendo conflito real e não grava nada.
+    let stale = validate_bundle(Bundle {
+        basics: Some(ProfileBasics {
+            full_name: "Outro Nome".into(),
+            ..ProfileBasics::default()
+        }),
+        ..Bundle::default()
+    })
+    .expect("valid");
+    let error = write_profile(&state, 1, Write::Bundle(Box::new(stale)))
+        .await
+        .expect_err("stale revision");
+    assert_eq!(
+        serde_json::to_value(&error).unwrap()["code"],
+        "revision_conflict"
+    );
+    let document = load(&state.database).await;
+    assert_eq!(
+        (document.revision, document.basics.full_name.as_str()),
+        (2, "Pessoa Exemplo")
+    );
+
+    assert!(
+        validate_bundle(Bundle {
+            sections: vec![
+                ProfileSection::Skills(vec![]),
+                ProfileSection::Skills(vec![])
+            ],
+            ..Bundle::default()
+        })
+        .is_err(),
+        "duplicated section is rejected"
+    );
+    assert!(
+        validate_bundle(Bundle::default()).is_err(),
+        "empty bundle is rejected"
+    );
+    state.database.close().await;
+}

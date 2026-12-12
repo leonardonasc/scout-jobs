@@ -742,3 +742,27 @@ export function describeField(field: string | undefined): string | null {
   }
   return parts.length > 0 ? parts.join(" · ") : null;
 }
+
+/**
+ * Rascunho depois de um salvamento. Se nada mudou desde o envio, vale o que o
+ * banco devolveu. Se a pessoa continuou editando enquanto a gravação
+ * acontecia, as edições ficam e cada item enviado recebe o id criado no banco
+ * (assim o próximo salvamento atualiza em vez de duplicar).
+ */
+export function rebaseDraft<T>(current: T, sent: T, saved: T): T {
+  if (sameDraft(current, sent)) return saved;
+  if (!Array.isArray(current) || !Array.isArray(sent) || !Array.isArray(saved))
+    return current;
+  const sentIndex = new Map<string, number>();
+  sent.forEach((item: Keyed, index) => {
+    sentIndex.set(item.key, index);
+  });
+  return current.map((item: Keyed & { id?: number | null }) => {
+    const index = sentIndex.get(item.key);
+    if (index === undefined) return item;
+    const stored = saved[index] as (Keyed & { id?: number | null }) | undefined;
+    if (stored === undefined) return item;
+    if (sameDraft(item, sent[index])) return stored;
+    return "id" in item ? { ...item, id: stored.id ?? null } : item;
+  }) as T;
+}

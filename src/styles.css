@@ -1413,19 +1413,30 @@ h1 {
   outline-offset: 1px;
 }
 .profile-savebar {
-  position: sticky;
-  bottom: 12px;
-  z-index: 5;
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: 1030px;
-  margin: 16px 0 0;
-  padding: 10px 12px;
+  width: min(620px, calc(100vw - 32px));
+  padding: 10px 12px 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--background);
   box-shadow: var(--shadow);
+  transform: translateX(-50%);
+}
+.profile-page .profile-savebar[data-state="saved"] {
+  width: auto;
+  color: var(--green);
+}
+.profile-savebar-icon {
+  flex: none;
+}
+.profile-page {
+  padding-bottom: 72px;
 }
 .profile-savebar > p {
   display: grid;

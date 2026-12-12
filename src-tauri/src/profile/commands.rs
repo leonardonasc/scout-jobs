@@ -119,6 +119,62 @@ pub(crate) enum Write {
     Basics(Box<ProfileBasics>),
     Preferences(JobPreferences),
     Section(ProfileSection),
+    Bundle(Box<Bundle>),
+}
+
+/// Todas as partes alteradas na tela, gravadas juntas.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Bundle {
+    pub basics: Option<ProfileBasics>,
+    pub preferences: Option<JobPreferences>,
+    pub sections: Vec<ProfileSection>,
+}
+
+fn section_order(section: &ProfileSection) -> u8 {
+    match section {
+        ProfileSection::Directions(_) => 0,
+        ProfileSection::Experiences(_) => 1,
+        ProfileSection::Projects(_) => 2,
+        ProfileSection::Educations(_) => 3,
+        ProfileSection::Certifications(_) => 4,
+        ProfileSection::Languages(_) => 5,
+        ProfileSection::Skills(_) => 6,
+    }
+}
+
+/// Valida cada parte e ordena as seções; rejeita seção repetida.
+pub(crate) fn validate_bundle(bundle: Bundle) -> Result<Bundle, ProfileError> {
+    let basics = bundle.basics.map(validate_basics).transpose()?;
+    let preferences = bundle.preferences.map(validate_preferences).transpose()?;
+    let mut sections = bundle
+        .sections
+        .into_iter()
+        .map(validate_section)
+        .collect::<Result<Vec<_>, _>>()?;
+    sections.sort_by_key(section_order);
+    if sections
+        .windows(2)
+        .any(|pair| section_order(&pair[0]) == section_order(&pair[1]))
+    {
+        return Err(ValidationError {
+            field: "sections".into(),
+            message: "A mesma seção foi enviada duas vezes.".into(),
+        }
+        .into());
+    }
+    if basics.is_none() && preferences.is_none() && sections.is_empty() {
+        return Err(ValidationError {
+            field: "sections".into(),
+            message: "Nada para salvar.".into(),
+        }
+        .into());
+    }
+    Ok(Bundle {
+        basics,
+        preferences,
+        sections,
+    })
 }
 
 async fn persist(
@@ -145,6 +201,18 @@ pub(crate) async fn write_profile(
         Write::Basics(value) => serde_json::to_vec(value).map(|v| v.len()),
         Write::Preferences(value) => serde_json::to_vec(value).map(|v| v.len()),
         Write::Section(value) => serde_json::to_vec(value).map(|v| v.len()),
+        Write::Bundle(value) => {
+            let basics = value
+                .basics
+                .as_ref()
+                .map_or(Ok(0), |v| serde_json::to_vec(v).map(|v| v.len()));
+            let preferences = value
+                .preferences
+                .as_ref()
+                .map_or(Ok(0), |v| serde_json::to_vec(v).map(|v| v.len()));
+            let sections = serde_json::to_vec(&value.sections).map(|v| v.len());
+            basics.and_then(|a| preferences.and_then(|b| sections.map(|c| a + b + c)))
+        }
     }
     .unwrap_or(0) as u64;
     // Linhas, índices e WAL: margem conservadora sobre o payload.
@@ -169,6 +237,17 @@ pub(crate) async fn write_profile(
         }
         Write::Section(value) => {
             repository::save_section(&mut transaction, expected_revision, value, now).await?
+        }
+        Write::Bundle(value) => {
+            repository::save_bundle(
+                &mut transaction,
+                expected_revision,
+                value.basics.as_ref(),
+                value.preferences.as_ref(),
+                &value.sections,
+                now,
+            )
+            .await?
         }
     };
     transaction.commit().await.map_err(|_| database_error())?;
@@ -223,4 +302,22 @@ pub async fn save_profile_section(
 ) -> Result<ProfileDocument, ProfileError> {
     let section = validate_section(section)?;
     persist(&app, &state, expected_revision, Write::Section(section)).await
+}
+
+/// Salva de uma vez tudo o que mudou na tela: uma transação, uma revisão.
+#[tauri::command]
+pub async fn save_profile_bundle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    expected_revision: i64,
+    bundle: Bundle,
+) -> Result<ProfileDocument, ProfileError> {
+    let bundle = validate_bundle(bundle)?;
+    persist(
+        &app,
+        &state,
+        expected_revision,
+        Write::Bundle(Box::new(bundle)),
+    )
+    .await
 }
