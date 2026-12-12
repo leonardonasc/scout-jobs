@@ -7,6 +7,7 @@ import {
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
 import { JobsPage } from "./features/jobs/JobsPage";
 import { PlaceholderPage } from "./features/placeholders/PlaceholderPage";
+import { ProfilePage } from "./features/profile/ProfilePage";
 import { SourcesPage } from "./features/sources/SourcesPage";
 import { AppShell } from "./shell/AppShell";
 
@@ -46,7 +47,7 @@ const calendarRoute = createRoute({
 const profileRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/profile",
-  component: () => <PlaceholderPage title="Meu contexto" />,
+  component: ProfilePage,
 });
 const radarRoute = createRoute({
   getParentRoute: () => rootRoute,
