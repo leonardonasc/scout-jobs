@@ -11,6 +11,7 @@ import {
   PlaceholderPage,
 } from "./features/placeholders/PlaceholderPage";
 import { ProfilePage } from "./features/profile/ProfilePage";
+import { SettingsPage } from "./features/settings/SettingsPage";
 import { SourcesPage } from "./features/sources/SourcesPage";
 import { AppShell } from "./shell/AppShell";
 
@@ -70,7 +71,7 @@ const activityRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
-  component: () => <PlaceholderPage screen={PLANNED.settings} />,
+  component: SettingsPage,
 });
 const diagnosticsRoute = createRoute({
   getParentRoute: () => rootRoute,

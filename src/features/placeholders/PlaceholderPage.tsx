@@ -92,15 +92,6 @@ export const PLANNED: Record<string, PlannedScreen> = {
       "Evolução das lacunas conforme você atualiza o perfil",
     ],
   },
-  settings: {
-    title: "Configurações",
-    phase: "Fase 9 · Robustez",
-    summary: "Preferências do app, armazenamento e backup.",
-    features: [
-      "Tema, coleta, privacidade e uso de IA local",
-      "Cota de armazenamento e limpeza segura",
-    ],
-  },
   activity: {
     title: "Atividade",
     phase: "Fase 6 · Scheduler",

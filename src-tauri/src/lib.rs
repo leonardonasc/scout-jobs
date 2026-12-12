@@ -3,6 +3,7 @@ mod bootstrap;
 mod collection_commands;
 pub mod collectors;
 mod commands;
+mod data_transfer;
 pub mod http_client;
 mod pipeline;
 mod profile;
@@ -12,6 +13,7 @@ use tauri::Manager;
 pub fn run() -> Result<(), tauri::Error> {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -42,7 +44,11 @@ pub fn run() -> Result<(), tauri::Error> {
             profile::commands::save_job_preferences,
             profile::commands::save_profile_section,
             profile::import_commands::parse_resume_import,
-            profile::import_commands::fetch_github_import
+            profile::import_commands::fetch_github_import,
+            data_transfer::export_data,
+            data_transfer::inspect_data_import,
+            data_transfer::confirm_data_import,
+            data_transfer::cancel_data_import
         ])
         .run(tauri::generate_context!())
 }

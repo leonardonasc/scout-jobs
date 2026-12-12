@@ -209,3 +209,54 @@ export function getJob(publicId: string): Promise<JobDetail> {
 export function openJobUrl(publicId: string): Promise<void> {
   return invoke("open_job_url", { publicId });
 }
+
+export type DataCounts = {
+  profileName: string | null;
+  experiences: number;
+  projects: number;
+  educations: number;
+  certifications: number;
+  languages: number;
+  skills: number;
+  directions: number;
+  sources: number;
+  jobs: number;
+  scanRuns: number;
+};
+
+export type ExportSummary = {
+  fileName: string;
+  bytes: number;
+  counts: DataCounts;
+};
+
+export type ImportSummary = {
+  token: string;
+  fileName: string;
+  createdAt: number;
+  appVersion: string;
+  schemaVersion: number;
+  migrated: boolean;
+  incoming: DataCounts;
+  current: DataCounts;
+};
+
+export type RestoreResult = { counts: DataCounts; safetyBackup: string };
+
+/** Abre o diálogo nativo de salvar; `null` quando o usuário cancela. */
+export function exportData() {
+  return invoke<ExportSummary | null>("export_data");
+}
+
+/** Abre o diálogo nativo, valida o arquivo e devolve o resumo; não altera dados. */
+export function inspectDataImport() {
+  return invoke<ImportSummary | null>("inspect_data_import");
+}
+
+export function confirmDataImport(token: string) {
+  return invoke<RestoreResult>("confirm_data_import", { token });
+}
+
+export function cancelDataImport(token: string) {
+  return invoke<void>("cancel_data_import", { token });
+}
