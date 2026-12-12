@@ -65,8 +65,13 @@ pub async fn parse_resume_import(request: Request<'_>) -> Result<ImportProposal,
     }
     let bytes = bytes.clone();
     let task = tokio::task::spawn_blocking(move || {
-        extract_text(kind, &bytes)
-            .map(|extracted| propose_from_text(&extracted.text, extracted.warnings))
+        extract_text(kind, &bytes).map(|extracted| {
+            propose_from_text(
+                &extracted.text,
+                extracted.title_hint.as_deref(),
+                extracted.warnings,
+            )
+        })
     });
     match tokio::time::timeout(PARSE_TIMEOUT, task).await {
         Ok(Ok(Ok(proposal))) => Ok(proposal),

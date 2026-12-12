@@ -12,6 +12,7 @@ pub const MAX_TEXT_CHARS: usize = 60_000;
 const MAX_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ZIP_ENTRIES: usize = 2_000;
 const MAX_DOCUMENT_XML_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_DOCX_HEADERS: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResumeKind {
@@ -46,15 +47,17 @@ pub enum ResumeTextError {
 pub struct ExtractedText {
     pub text: String,
     pub warnings: Vec<String>,
+    /// Linha com a maior fonte da primeira página (PDF), candidata a nome.
+    pub title_hint: Option<String>,
 }
 
 pub fn extract_text(kind: ResumeKind, bytes: &[u8]) -> Result<ExtractedText, ResumeTextError> {
     if bytes.is_empty() || bytes.len() > MAX_FILE_BYTES {
         return Err(ResumeTextError::InvalidSize);
     }
-    let (raw, mut warnings) = match kind {
+    let (raw, mut warnings, title_hint) = match kind {
         ResumeKind::Pdf => extract_pdf(bytes)?,
-        ResumeKind::Docx => (extract_docx(bytes)?, Vec::new()),
+        ResumeKind::Docx => (extract_docx(bytes)?, Vec::new(), None),
     };
     let mut text = normalize_text(&raw);
     if text.chars().count() > MAX_TEXT_CHARS {
@@ -64,10 +67,19 @@ pub fn extract_text(kind: ResumeKind, bytes: &[u8]) -> Result<ExtractedText, Res
     if text.trim().is_empty() {
         return Err(ResumeTextError::NoText);
     }
-    Ok(ExtractedText { text, warnings })
+    let title_hint = title_hint
+        .map(|hint| normalize_text(&hint))
+        .filter(|hint| !hint.is_empty());
+    Ok(ExtractedText {
+        text,
+        warnings,
+        title_hint,
+    })
 }
 
-fn extract_pdf(bytes: &[u8]) -> Result<(String, Vec<String>), ResumeTextError> {
+type PdfText = (String, Vec<String>, Option<String>);
+
+fn extract_pdf(bytes: &[u8]) -> Result<PdfText, ResumeTextError> {
     if !bytes.starts_with(b"%PDF-") {
         return Err(ResumeTextError::WrongFormat);
     }
@@ -77,7 +89,8 @@ fn extract_pdf(bytes: &[u8]) -> Result<(String, Vec<String>), ResumeTextError> {
     if document.is_encrypted() {
         return Err(ResumeTextError::Encrypted);
     }
-    let pages: Vec<u32> = document.get_pages().keys().copied().collect();
+    let page_ids = document.get_pages();
+    let pages: Vec<u32> = page_ids.keys().copied().collect();
     let mut warnings = Vec::new();
     if pages.len() > MAX_PDF_PAGES {
         warnings.push(format!(
@@ -86,17 +99,65 @@ fn extract_pdf(bytes: &[u8]) -> Result<(String, Vec<String>), ResumeTextError> {
     }
     let selected: Vec<u32> = pages.into_iter().take(MAX_PDF_PAGES).collect();
     let mut text = String::new();
-    for page in selected {
+    let mut title_hint = None;
+    for (position, page) in selected.into_iter().enumerate() {
+        // Leitura com posição; se falhar, usa a extração simples do lopdf.
         // Página ilegível não derruba as demais.
-        match document.extract_text_with_limit(&[page], MAX_DECOMPRESSED_BYTES) {
-            Ok(fragment) => {
-                text.push_str(&fragment);
+        let positioned = page_ids.get(&page).and_then(|page_id| {
+            super::pdf_layout::page_text(&document, *page_id, MAX_DECOMPRESSED_BYTES).ok()
+        });
+        match positioned {
+            Some(page_text) if !page_text.text.trim().is_empty() => {
+                if position == 0 {
+                    title_hint = page_text.largest_line.map(|(_, line)| line);
+                }
+                text.push_str(&page_text.text);
                 text.push('\n');
             }
-            Err(_) => warnings.push(format!("Não foi possível ler a página {page}.")),
+            _ => match document.extract_text_with_limit(&[page], MAX_DECOMPRESSED_BYTES) {
+                Ok(fragment) => {
+                    text.push_str(&fragment);
+                    text.push('\n');
+                }
+                Err(_) => warnings.push(format!("Não foi possível ler a página {page}.")),
+            },
         }
     }
-    Ok((text, warnings))
+    Ok((text, warnings, title_hint))
+}
+
+fn read_entry(
+    archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
+    name: &str,
+    budget: &mut u64,
+) -> Result<Option<String>, ResumeTextError> {
+    let mut entry = match archive.by_name(name) {
+        Ok(entry) => entry,
+        Err(zip::result::ZipError::UnsupportedArchive(_)) => {
+            return Err(ResumeTextError::Encrypted)
+        }
+        Err(_) => return Ok(None),
+    };
+    if entry.encrypted() {
+        return Err(ResumeTextError::Encrypted);
+    }
+    if entry.size() > *budget {
+        return Err(ResumeTextError::Malformed);
+    }
+    // O tamanho declarado pode mentir: limita a leitura real (zip bomb).
+    let mut xml = Vec::new();
+    entry
+        .by_ref()
+        .take(*budget + 1)
+        .read_to_end(&mut xml)
+        .map_err(|_| ResumeTextError::Malformed)?;
+    if xml.len() as u64 > *budget {
+        return Err(ResumeTextError::Malformed);
+    }
+    *budget -= xml.len() as u64;
+    String::from_utf8(xml)
+        .map(Some)
+        .map_err(|_| ResumeTextError::Malformed)
 }
 
 fn extract_docx(bytes: &[u8]) -> Result<String, ResumeTextError> {
@@ -108,32 +169,32 @@ fn extract_docx(bytes: &[u8]) -> Result<String, ResumeTextError> {
     if archive.len() > MAX_ZIP_ENTRIES {
         return Err(ResumeTextError::Malformed);
     }
-    let entry = archive.by_name("word/document.xml");
-    let mut entry = match entry {
-        Ok(entry) => entry,
-        Err(zip::result::ZipError::UnsupportedArchive(_)) => {
-            return Err(ResumeTextError::Encrypted)
-        }
-        Err(_) => return Err(ResumeTextError::WrongFormat),
+    let mut budget = MAX_DOCUMENT_XML_BYTES;
+    let Some(document) = read_entry(&mut archive, "word/document.xml", &mut budget)? else {
+        return Err(ResumeTextError::WrongFormat);
     };
-    if entry.encrypted() {
-        return Err(ResumeTextError::Encrypted);
+    // Cabeçalhos costumam trazer nome e contatos; entram antes do corpo.
+    let mut headers: Vec<String> = archive
+        .file_names()
+        .filter_map(|name| name.ok().map(|name| name.into_owned()))
+        .filter(|name| {
+            name.starts_with("word/header") && name.ends_with(".xml") && !name[5..].contains('/')
+        })
+        .collect();
+    headers.sort();
+    headers.truncate(MAX_DOCX_HEADERS);
+    let mut text = String::new();
+    for name in headers {
+        if let Some(xml) = read_entry(&mut archive, &name, &mut budget)? {
+            let header = docx_xml_to_text(&xml)?;
+            if !text.contains(header.trim()) {
+                text.push_str(header.trim_end());
+                text.push('\n');
+            }
+        }
     }
-    if entry.size() > MAX_DOCUMENT_XML_BYTES {
-        return Err(ResumeTextError::Malformed);
-    }
-    // O tamanho declarado pode mentir: limita a leitura real (zip bomb).
-    let mut xml = Vec::new();
-    entry
-        .by_ref()
-        .take(MAX_DOCUMENT_XML_BYTES + 1)
-        .read_to_end(&mut xml)
-        .map_err(|_| ResumeTextError::Malformed)?;
-    if xml.len() as u64 > MAX_DOCUMENT_XML_BYTES {
-        return Err(ResumeTextError::Malformed);
-    }
-    let xml = String::from_utf8(xml).map_err(|_| ResumeTextError::Malformed)?;
-    docx_xml_to_text(&xml)
+    text.push_str(&docx_xml_to_text(&document)?);
+    Ok(text)
 }
 
 /// Converte `word/document.xml` em texto: parágrafos viram linhas, `w:tab`
@@ -142,22 +203,26 @@ pub fn docx_xml_to_text(xml: &str) -> Result<String, ResumeTextError> {
     let mut reader = Reader::from_str(xml);
     let mut text = String::new();
     let mut in_text = false;
+    // Caixas de texto aparecem duas vezes (mc:Choice e mc:Fallback).
+    let mut fallback_depth = 0usize;
     loop {
-        match reader
+        let event = reader
             .read_event()
-            .map_err(|_| ResumeTextError::Malformed)?
-        {
-            Event::Start(element) => {
-                if element.local_name().as_ref() == "t" {
-                    in_text = true;
-                }
-            }
-            Event::End(element) => match element.local_name().as_ref() {
-                "t" => in_text = false,
-                "p" => text.push('\n'),
+            .map_err(|_| ResumeTextError::Malformed)?;
+        match event {
+            Event::Start(element) => match element.local_name().as_ref() {
+                "Fallback" => fallback_depth += 1,
+                "t" if fallback_depth == 0 => in_text = true,
                 _ => {}
             },
-            Event::Empty(element) => match element.local_name().as_ref() {
+            Event::End(element) => match element.local_name().as_ref() {
+                "Fallback" => fallback_depth = fallback_depth.saturating_sub(1),
+                _ if fallback_depth > 0 => {}
+                "t" => in_text = false,
+                "p" | "tc" if !text.ends_with('\n') => text.push('\n'),
+                _ => {}
+            },
+            Event::Empty(element) if fallback_depth == 0 => match element.local_name().as_ref() {
                 "tab" => text.push('\t'),
                 "br" | "cr" => text.push('\n'),
                 _ => {}
@@ -212,7 +277,11 @@ pub(crate) mod tests {
     use std::io::Write;
 
     pub(crate) fn docx_with_paragraphs(paragraphs: &[&str]) -> Vec<u8> {
-        let body: String = paragraphs
+        docx_with_body(&paragraphs_xml(paragraphs))
+    }
+
+    fn paragraphs_xml(paragraphs: &[&str]) -> String {
+        paragraphs
             .iter()
             .map(|text| {
                 let escaped = text
@@ -221,7 +290,14 @@ pub(crate) mod tests {
                     .replace('>', "&gt;");
                 format!("<w:p><w:r><w:t xml:space=\"preserve\">{escaped}</w:t></w:r></w:p>")
             })
-            .collect();
+            .collect()
+    }
+
+    pub(crate) fn docx_with_body(body: &str) -> Vec<u8> {
+        docx_with_parts(body, None)
+    }
+
+    pub(crate) fn docx_with_parts(body: &str, header: Option<&str>) -> Vec<u8> {
         let xml = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}</w:body></w:document>"
         );
@@ -238,24 +314,60 @@ pub(crate) mod tests {
                 .start_file("word/document.xml", options)
                 .expect("entry");
             writer.write_all(xml.as_bytes()).expect("write");
+            if let Some(header) = header {
+                writer
+                    .start_file("word/header1.xml", options)
+                    .expect("entry");
+                writer
+                    .write_all(
+                        format!("<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{header}</w:hdr>").as_bytes(),
+                    )
+                    .expect("write");
+            }
             writer.finish().expect("finish");
         }
         buffer.into_inner()
     }
 
+    /// PDF com cada trecho posicionado por `Tm` dentro de um único bloco de
+    /// texto, como fazem editores online (o caso que o lopdf junta).
+    pub(crate) fn pdf_with_positions(items: &[(f64, f64, f64, &str)]) -> Vec<u8> {
+        use lopdf::content::Operation;
+        let mut operations = vec![Operation::new("BT", vec![])];
+        for (x, y, size, text) in items {
+            operations.push(Operation::new("Tf", vec!["F1".into(), (*size).into()]));
+            operations.push(Operation::new(
+                "Tm",
+                vec![
+                    1.into(),
+                    0.into(),
+                    0.into(),
+                    1.into(),
+                    (*x).into(),
+                    (*y).into(),
+                ],
+            ));
+            operations.push(Operation::new(
+                "Tj",
+                vec![lopdf::Object::String(
+                    latin1(text),
+                    lopdf::StringFormat::Literal,
+                )],
+            ));
+        }
+        operations.push(Operation::new("ET", vec![]));
+        pdf_from_operations(operations)
+    }
+
+    fn latin1(text: &str) -> Vec<u8> {
+        text.chars()
+            .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+            .collect()
+    }
+
     pub(crate) fn pdf_with_lines(lines: &[&str]) -> Vec<u8> {
-        use lopdf::content::{Content, Operation};
-        use lopdf::{dictionary, Document, Object, Stream};
-        let mut document = Document::with_version("1.5");
-        let pages_id = document.new_object_id();
-        let font_id = document.add_object(dictionary! {
-            "Type" => "Font",
-            "Subtype" => "Type1",
-            "BaseFont" => "Helvetica",
-        });
-        let resources_id = document.add_object(dictionary! {
-            "Font" => dictionary! { "F1" => font_id },
-        });
+        use lopdf::content::Operation;
+        use lopdf::Object;
         let mut operations = vec![
             Operation::new("BT", vec![]),
             Operation::new("Tf", vec!["F1".into(), 11.into()]),
@@ -267,6 +379,23 @@ pub(crate) mod tests {
             operations.push(Operation::new("T*", vec![]));
         }
         operations.push(Operation::new("ET", vec![]));
+        pdf_from_operations(operations)
+    }
+
+    fn pdf_from_operations(operations: Vec<lopdf::content::Operation>) -> Vec<u8> {
+        use lopdf::content::Content;
+        use lopdf::{dictionary, Document, Object, Stream};
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        let font_id = document.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "Encoding" => "WinAnsiEncoding",
+        });
+        let resources_id = document.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
         let content = Content { operations };
         let content_id = document.add_object(Stream::new(
             dictionary! {},
@@ -295,6 +424,33 @@ pub(crate) mod tests {
         let mut bytes = Vec::new();
         document.save_to(&mut bytes).expect("save pdf");
         bytes
+    }
+
+    #[test]
+    fn docx_header_and_textbox_fallback_are_handled() {
+        let body = "<w:p><mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Choice><w:r><w:t>Caixa de texto</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>Caixa de texto</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p><w:p><w:r><w:t>Corpo</w:t></w:r></w:p>";
+        let bytes = docx_with_parts(body, Some("<w:p><w:r><w:t>Pessoa Teste</w:t></w:r></w:p>"));
+        let extracted = extract_text(ResumeKind::Docx, &bytes).expect("docx text");
+        assert_eq!(
+            extracted.text,
+            "Pessoa Teste
+Caixa de texto
+Corpo"
+        );
+    }
+
+    #[test]
+    fn positioned_pdf_lines_are_not_merged() {
+        let bytes = pdf_with_positions(&[
+            (50.0, 700.0, 11.0, "Português: Nativo"),
+            (50.0, 686.0, 11.0, "Inglês: Intermediário"),
+        ]);
+        let extracted = extract_text(ResumeKind::Pdf, &bytes).expect("pdf text");
+        assert_eq!(
+            extracted.text,
+            "Português: Nativo
+Inglês: Intermediário"
+        );
     }
 
     #[test]

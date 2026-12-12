@@ -7,6 +7,7 @@ pub mod domain;
 pub mod github_import;
 pub mod import_commands;
 pub mod import_types;
+mod pdf_layout;
 pub mod repository;
 pub mod resume_heuristics;
 pub mod resume_text;
