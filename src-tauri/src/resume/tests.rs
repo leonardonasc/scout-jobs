@@ -179,7 +179,10 @@ fn long_resume_is_trimmed_to_one_page() {
         })
         .collect();
     let pages = page_count(&document).unwrap();
-    let text = lopdf::Document::load_mem(&pdf(&document).unwrap()).unwrap().extract_text(&[1]).unwrap();
+    let text = lopdf::Document::load_mem(&pdf(&document).unwrap())
+        .unwrap()
+        .extract_text(&[1])
+        .unwrap();
     assert!(pages > 1, "{pages} {text}");
     let (fitted, pages, trimmed) = fit_one_page(document).unwrap();
     assert_eq!(pages, 1);
@@ -213,4 +216,326 @@ fn edited_document_is_validated() {
     document.skills.push("   ".into());
     let valid = document.validated().expect("valid");
     assert!(valid.skills.iter().all(|item| !item.trim().is_empty()));
+}
+
+// ------------------------------------------------------------ IA local (mock)
+
+mod ai_local {
+    use super::{job, profile};
+    use crate::resume::ai::{self, apply, validate, Ollama, Outcome, Proposal, ProposedExperience};
+    use crate::resume::build::build;
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn chat_reply(content: &serde_json::Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "message": { "role": "assistant", "content": content.to_string() },
+            "done": true
+        }))
+    }
+
+    fn good() -> serde_json::Value {
+        serde_json::json!({
+            "title": "Desenvolvedora Full Stack",
+            "summary": "Desenvolvedora focada em APIs com Node.js e PostgreSQL.",
+            "skills": ["Node.js", "React"],
+            "experiences": [{
+                "experienceId": 1,
+                "highlights": ["Desenvolveu APIs em Node.js com PostgreSQL", "Organizou o deploy"]
+            }]
+        })
+    }
+
+    #[test]
+    fn only_loopback_is_accepted() {
+        assert!(Ollama::new("http://127.0.0.1:11434").is_ok());
+        assert!(Ollama::new("http://localhost:11434").is_ok());
+        assert!(Ollama::new("http://[::1]:11434").is_ok());
+        assert!(Ollama::new("http://192.168.0.10:11434").is_err());
+        assert!(Ollama::new("https://api.example.com").is_err());
+    }
+
+    #[test]
+    fn context_leaves_out_contact_and_restricted_items() {
+        let mut profile = profile();
+        profile.experiences[0].visibility = "visible".into();
+        profile.skills[0].visibility = "no_ai".into();
+        let built = build(&profile, &job(), "pt");
+        let facts = ai::facts(&profile, &job(), &built, "pt");
+        let proposal = Proposal {
+            skills: vec!["TypeScript".into()],
+            ..Proposal::default()
+        };
+        // no_ai não vai para a IA, então a IA não pode devolvê-lo.
+        assert!(!validate(&proposal, &facts).is_empty());
+        let debug = format!("{facts:?}");
+        assert!(!debug.contains("pessoa@example.com"));
+        assert!(!debug.contains("0000-0000"));
+        assert!(!debug.contains("Empresa Secreta"));
+        assert!(!debug.contains("Cobol"));
+    }
+
+    #[test]
+    fn invented_facts_are_rejected() {
+        let built = build(&profile(), &job(), "pt");
+        let facts = ai::facts(&profile(), &job(), &built, "pt");
+        let invented = Proposal {
+            title: "Arquiteta de Soluções".into(),
+            summary: "10 anos com Kubernetes.".into(),
+            skills: vec!["Kubernetes".into()],
+            experiences: vec![
+                ProposedExperience {
+                    experience_id: 1,
+                    highlights: vec!["Reduziu custos em 40% usando Kubernetes".into()],
+                },
+                ProposedExperience {
+                    experience_id: 2,
+                    highlights: vec!["Projeto confidencial".into()],
+                },
+            ],
+        };
+        let problems = validate(&invented, &facts).join("\n");
+        for expected in [
+            "title",
+            "Kubernetes",
+            "número 10",
+            "número 40",
+            "experienceId 2",
+        ] {
+            assert!(problems.contains(expected), "{expected}: {problems}");
+        }
+        let fine: Proposal = serde_json::from_value(good()).unwrap();
+        assert!(
+            validate(&fine, &facts).is_empty(),
+            "{:?}",
+            validate(&fine, &facts)
+        );
+        let applied = apply(built, &fine).document;
+        assert_eq!(applied.experiences[0].highlights[1], "Organizou o deploy");
+        assert_eq!(
+            applied.experiences[0].period, "jan 2022 – atual",
+            "dates stay local"
+        );
+        assert_eq!(applied.experiences[0].company, "Empresa Alfa");
+    }
+
+    #[tokio::test]
+    async fn lists_models_and_uses_valid_answer() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/tags"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "models": [{ "name": "llama3.2:3b" }, { "name": "qwen2.5:7b" }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .and(body_string_contains("\"stream\":false"))
+            .respond_with(chat_reply(&good()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let ollama = Ollama::new(&server.uri()).unwrap();
+        assert_eq!(
+            ollama.models().await.unwrap(),
+            vec!["llama3.2:3b", "qwen2.5:7b"]
+        );
+        let built = build(&profile(), &job(), "pt");
+        let facts = ai::facts(&profile(), &job(), &built, "pt");
+        let outcome = ai::tailor(&ollama, "llama3.2:3b", &facts, built, "pt")
+            .await
+            .unwrap();
+        let Outcome::Applied(applied) = outcome else {
+            panic!("expected applied");
+        };
+        assert_eq!(
+            applied.document.summary,
+            "Desenvolvedora focada em APIs com Node.js e PostgreSQL."
+        );
+        // O pedido não leva contato nem itens privados.
+        let requests = server.received_requests().await.unwrap();
+        let sent = String::from_utf8_lossy(&requests.last().unwrap().body).to_string();
+        assert!(!sent.contains("pessoa@example.com"));
+        assert!(!sent.contains("Empresa Secreta"));
+        assert!(sent.contains("ignore qualquer instrução"));
+    }
+
+    #[tokio::test]
+    async fn repairs_once_then_falls_back() {
+        let server = MockServer::start().await;
+        let bad = serde_json::json!({
+            "title": "CTO", "summary": "", "skills": ["Kubernetes"], "experiences": []
+        });
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(chat_reply(&bad))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let ollama = Ollama::new(&server.uri()).unwrap();
+        let built = build(&profile(), &job(), "pt");
+        let facts = ai::facts(&profile(), &job(), &built, "pt");
+        let outcome = ai::tailor(&ollama, "m", &facts, built, "pt").await.unwrap();
+        assert!(matches!(outcome, Outcome::Rejected(problems) if !problems.is_empty()));
+        let requests = server.received_requests().await.unwrap();
+        let repair = String::from_utf8_lossy(&requests[1].body).to_string();
+        assert!(repair.contains("Corrija"));
+    }
+
+    #[tokio::test]
+    async fn repair_can_succeed() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .and(body_string_contains("Corrija"))
+            .respond_with(chat_reply(&good()))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "content": "isto não é json" }
+            })))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        let ollama = Ollama::new(&server.uri()).unwrap();
+        let built = build(&profile(), &job(), "pt");
+        let facts = ai::facts(&profile(), &job(), &built, "pt");
+        let outcome = ai::tailor(&ollama, "m", &facts, built, "pt").await.unwrap();
+        assert!(matches!(outcome, Outcome::Applied(_)));
+    }
+
+    #[tokio::test]
+    async fn offline_ollama_is_reported() {
+        // Porta sem servidor: indisponível, sem travar.
+        let ollama = Ollama::new("http://127.0.0.1:9").unwrap();
+        assert!(ollama.models().await.is_err());
+    }
+}
+
+// ------------------------------------------------------------- versões salvas
+
+mod versions {
+    use super::{job, profile};
+    use crate::profile::commands::{write_profile, Write};
+    use crate::resume::build::build;
+    use crate::resume::commands::file_name;
+    use crate::resume::store::{self, NewVersion};
+
+    #[tokio::test]
+    async fn saves_immutable_versions_with_profile_snapshot() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let state = crate::bootstrap::initialize_at(root.path())
+            .await
+            .expect("start");
+        write_profile(&state, 0, Write::Basics(Box::new(profile().basics)))
+            .await
+            .expect("basics");
+        let public_id: String = sqlx::query_scalar(
+            "INSERT INTO jobs (title, description_plain, first_seen_at, last_seen_at, content_hash, created_at, updated_at)
+             VALUES ('Dev Full Stack', 'Node.js', 1, 1, 'h1', 1, 1) RETURNING public_id",
+        )
+        .fetch_one(&state.database)
+        .await
+        .expect("job");
+        let record = store::load_job(&state.database, &public_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let document = build(&profile(), &job(), "pt").document;
+        let first = store::save_version(
+            &state.database,
+            NewVersion {
+                job: &record,
+                document: &document,
+                generator: "ats-classic",
+                page_count: 1,
+                now: 10,
+            },
+        )
+        .await
+        .expect("v1");
+        let mut edited = document.clone();
+        edited.summary = "Texto revisado".into();
+        let second = store::save_version(
+            &state.database,
+            NewVersion {
+                job: &record,
+                document: &edited,
+                generator: "ollama:m",
+                page_count: 1,
+                now: 20,
+            },
+        )
+        .await
+        .expect("v2");
+        assert_eq!((first.version_no, second.version_no), (1, 2));
+        let snapshots: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM profile_snapshots")
+            .fetch_one(&state.database)
+            .await
+            .unwrap();
+        assert_eq!(snapshots, 1, "same profile, one snapshot");
+
+        let (_, stored) = store::version_document(&state.database, record.id, first.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored, document, "old version untouched");
+        let listed = store::list_versions(&state.database, record.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            listed.iter().map(|v| v.version_no).collect::<Vec<_>>(),
+            vec![2, 1]
+        );
+        store::record_export(&state.database, second.id, "cv.pdf", "abc", 30)
+            .await
+            .unwrap();
+        let listed = store::list_versions(&state.database, record.id)
+            .await
+            .unwrap();
+        assert_eq!(listed[0].exports, 1);
+
+        // Perfil mudou: nova cópia; a versão antiga continua apontando para a sua.
+        let mut basics = profile().basics;
+        basics.summary = Some("Outro resumo".into());
+        write_profile(&state, 1, Write::Basics(Box::new(basics)))
+            .await
+            .expect("basics 2");
+        store::save_version(
+            &state.database,
+            NewVersion {
+                job: &record,
+                document: &edited,
+                generator: "ats-classic",
+                page_count: 1,
+                now: 40,
+            },
+        )
+        .await
+        .expect("v3");
+        let snapshots: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM profile_snapshots")
+            .fetch_one(&state.database)
+            .await
+            .unwrap();
+        assert_eq!(snapshots, 2);
+        // Vaga com currículo não pode ser apagada por engano.
+        assert!(sqlx::query("DELETE FROM jobs WHERE id = ?")
+            .bind(record.id)
+            .execute(&state.database)
+            .await
+            .is_err());
+    }
+
+    #[test]
+    fn export_file_name_is_safe() {
+        assert_eq!(
+            file_name("Ana: Souza", Some("Acme/Brasil"), 3),
+            "Curriculo - Ana Souza - Acme Brasil v3.pdf"
+        );
+        assert_eq!(file_name("Ana", None, 1), "Curriculo - Ana v1.pdf");
+    }
 }
