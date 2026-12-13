@@ -118,3 +118,19 @@ export function exportResumePdf(
 ): Promise<string | null> {
   return invoke<string | null>("export_resume_pdf", { jobId, versionId });
 }
+
+export type ResumeListItem = {
+  jobId: string;
+  jobTitle: string;
+  company: string | null;
+  jobStatus: string;
+  versions: number;
+  latestVersionNo: number;
+  latestGenerator: string;
+  updatedAt: number;
+  exports: number;
+};
+
+export function listResumes(): Promise<ResumeListItem[]> {
+  return invoke<ResumeListItem[]>("list_resumes");
+}

@@ -522,6 +522,13 @@ mod versions {
             .await
             .unwrap();
         assert_eq!(snapshots, 2);
+        let all = store::list_resumes(&state.database).await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            (all[0].versions, all[0].latest_version_no, all[0].exports),
+            (3, 3, 1)
+        );
+        assert_eq!(all[0].job_id, public_id);
         // Vaga com currículo não pode ser apagada por engano.
         assert!(sqlx::query("DELETE FROM jobs WHERE id = ?")
             .bind(record.id)

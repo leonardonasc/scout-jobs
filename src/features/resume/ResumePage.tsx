@@ -240,6 +240,7 @@ export function ResumePage({ jobId }: { jobId: string }) {
       void queryClient.invalidateQueries({
         queryKey: ["resume-versions", jobId],
       });
+      void queryClient.invalidateQueries({ queryKey: ["resumes"] });
     },
   });
 

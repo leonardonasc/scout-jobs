@@ -13,6 +13,7 @@ import {
 import { ProfilePage } from "./features/profile/ProfilePage";
 import { RadarPage } from "./features/radar/RadarPage";
 import { ResumePage } from "./features/resume/ResumePage";
+import { ResumesPage } from "./features/resume/ResumesPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { SourcesPage } from "./features/sources/SourcesPage";
 import { AppShell } from "./shell/AppShell";
@@ -51,7 +52,7 @@ const applicationsRoute = createRoute({
 const resumesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/resumes",
-  component: () => <PlaceholderPage screen={PLANNED.resumes} />,
+  component: ResumesPage,
 });
 const calendarRoute = createRoute({
   getParentRoute: () => rootRoute,

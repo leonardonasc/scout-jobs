@@ -231,3 +231,49 @@ pub async fn record_export(
     .await?;
     Ok(())
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeListItem {
+    pub job_id: String,
+    pub job_title: String,
+    pub company: Option<String>,
+    pub job_status: String,
+    pub versions: i64,
+    pub latest_version_no: i64,
+    pub latest_generator: String,
+    pub updated_at: i64,
+    pub exports: i64,
+}
+
+/// Currículos salvos, um por vaga, do mais recente para o mais antigo.
+pub async fn list_resumes(pool: &SqlitePool) -> Result<Vec<ResumeListItem>, StoreError> {
+    let rows = sqlx::query(
+        "SELECT j.public_id, j.title, c.name, j.status,
+                (SELECT COUNT(*) FROM resume_versions v WHERE v.resume_id = r.id),
+                v.version_no, v.generator, v.created_at,
+                (SELECT COUNT(*) FROM resume_exports e JOIN resume_versions x ON x.id = e.version_id WHERE x.resume_id = r.id)
+         FROM resumes r
+         JOIN jobs j ON j.id = r.job_id
+         LEFT JOIN companies c ON c.id = j.company_id
+         JOIN resume_versions v ON v.resume_id = r.id
+              AND v.version_no = (SELECT MAX(version_no) FROM resume_versions WHERE resume_id = r.id)
+         ORDER BY v.created_at DESC, r.id DESC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ResumeListItem {
+            job_id: row.get(0),
+            job_title: row.get(1),
+            company: row.get(2),
+            job_status: row.get(3),
+            versions: row.get(4),
+            latest_version_no: row.get(5),
+            latest_generator: row.get(6),
+            updated_at: row.get(7),
+            exports: row.get(8),
+        })
+        .collect())
+}

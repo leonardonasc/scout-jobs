@@ -430,3 +430,11 @@ pub async fn export_resume_pdf(
     store::record_export(&state.database, version_id, &shown, &sha, now_millis()).await?;
     Ok(Some(shown))
 }
+
+/// Todos os currículos salvos (tela Currículos).
+#[tauri::command]
+pub async fn list_resumes(
+    state: State<'_, AppState>,
+) -> Result<Vec<store::ResumeListItem>, ResumeError> {
+    Ok(store::list_resumes(&state.database).await?)
+}

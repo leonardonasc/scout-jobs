@@ -43,6 +43,7 @@ pub fn run() -> Result<(), tauri::Error> {
             resume::commands::preview_resume,
             resume::commands::save_resume_version,
             resume::commands::list_resume_versions,
+            resume::commands::list_resumes,
             resume::commands::get_resume_version,
             resume::commands::export_resume_pdf,
             collection_commands::save_source_filters,
