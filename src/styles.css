@@ -2338,3 +2338,47 @@ h1 {
   max-width: 900px;
   margin-bottom: 14px;
 }
+
+.activity-page {
+  display: grid;
+  gap: 16px;
+  max-width: 980px;
+}
+
+.activity-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.activity-title {
+  font-size: 0.95rem;
+  margin: 0;
+}
+
+.activity-status {
+  display: grid;
+  gap: 4px;
+}
+
+.activity-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.activity-offline {
+  font-size: 0.85rem;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--warning);
+}
+
+.activity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

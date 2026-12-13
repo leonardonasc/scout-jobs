@@ -10,6 +10,8 @@ mod matching;
 mod pipeline;
 mod profile;
 mod resume;
+mod scheduler;
+mod tray;
 
 use tauri::Manager;
 
@@ -18,15 +20,26 @@ pub fn run() -> Result<(), tauri::Error> {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            tray::show_main_window(app);
         }))
         .setup(|app| {
             let state = tauri::async_runtime::block_on(bootstrap::initialize(app.handle()))?;
+            // Coletas que ficaram "em andamento" quando o app fechou.
+            let _ = tauri::async_runtime::block_on(scheduler::recover_interrupted(&state.database));
             app.manage(state);
+            app.manage(scheduler::Scheduler::default());
+            tray::build(app.handle())?;
+            scheduler::start(app.handle().clone());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Fechar a janela só a esconde: o Scout segue na bandeja coletando.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::health,
@@ -73,7 +86,11 @@ pub fn run() -> Result<(), tauri::Error> {
             data_transfer::inspect_data_import,
             data_transfer::confirm_data_import,
             data_transfer::cancel_data_import,
-            data_transfer::clear_profile
+            data_transfer::clear_profile,
+            scheduler::get_scheduler_status,
+            scheduler::pause_collections,
+            scheduler::resume_collections,
+            scheduler::collect_all_now
         ])
         .run(tauri::generate_context!())
 }

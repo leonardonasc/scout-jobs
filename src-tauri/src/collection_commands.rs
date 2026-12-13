@@ -50,6 +50,7 @@ pub struct ScanHistoryItem {
     pub counts_json: String,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    pub trigger: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -336,9 +337,20 @@ pub async fn collect_source(
     state: State<'_, AppState>,
     public_id: String,
 ) -> Result<CollectionSummary, IpcError> {
-    let source_id = source_id_by_public_id(&state.database, &public_id).await?;
-    let _lease = SourceLease::acquire(&state, source_id)?;
-    let source = load_source(&state.database, &public_id).await?;
+    run_collection(&app, &state, &public_id, "manual").await
+}
+
+/// Uma coleta completa de uma fonte, usada pelo botão e pelo agendador.
+/// `trigger` é `manual`, `startup` ou `scheduled`.
+pub(crate) async fn run_collection(
+    app: &AppHandle,
+    state: &AppState,
+    public_id: &str,
+    trigger: &'static str,
+) -> Result<CollectionSummary, IpcError> {
+    let source_id = source_id_by_public_id(&state.database, public_id).await?;
+    let _lease = SourceLease::acquire(state, source_id)?;
+    let source = load_source(&state.database, public_id).await?;
     let (adapter, board_slug) = source_identity(&source)?;
     if source.status != "active" || source.enabled != 1 || source.policy_reviewed_at.is_none() {
         return Err(IpcError::invalid(
@@ -355,12 +367,12 @@ pub async fn collect_source(
     ensure_growth_room(&state.app_data_dir, RUN_RESERVE_BYTES)
         .await
         .map_err(|_| IpcError::storage())?;
-    let run = begin_scan(&state.database, &source, "manual").await?;
+    let run = begin_scan(&state.database, &source, trigger).await?;
     let collection = match fetch_with_timeout(adapter, &board_slug).await {
         Ok(collection) => collection,
         Err(error) => {
             fail_scan(&state.database, &source, &run, &error).await?;
-            emit_updated(&app, &source.public_id, &run.public_id);
+            emit_updated(app, &source.public_id, &run.public_id);
             return Err(IpcError::collector(&error));
         }
     };
@@ -372,15 +384,15 @@ pub async fn collect_source(
     {
         let error = crate::collectors::CollectorError::StorageUnavailable;
         let _ = fail_scan(&state.database, &source, &run, &error).await;
-        emit_updated(&app, &source.public_id, &run.public_id);
+        emit_updated(app, &source.public_id, &run.public_id);
         return Err(IpcError::storage());
     }
-    let counts = match persist_scan(&state, &source, &run, &collection, &filter).await {
+    let counts = match persist_scan(state, &source, &run, &collection, &filter).await {
         Ok(counts) => counts,
         Err(error) => {
             let failure = crate::collectors::CollectorError::PersistenceFailure;
             let _ = fail_scan(&state.database, &source, &run, &failure).await;
-            emit_updated(&app, &source.public_id, &run.public_id);
+            emit_updated(app, &source.public_id, &run.public_id);
             return Err(error);
         }
     };
@@ -390,7 +402,7 @@ pub async fn collect_source(
         "partial"
     };
     // Vagas novas ou alteradas já saem com compatibilidade calculada.
-    let _ = crate::matching::store::refresh_matches(&state).await;
+    let _ = crate::matching::store::refresh_matches(state).await;
     let _ = app.emit(
         "jobs:changed",
         serde_json::json!({"sourceId":source.public_id,"runId":run.public_id}),
@@ -413,9 +425,9 @@ pub async fn list_scan_history(
     limit: Option<i64>,
 ) -> Result<Vec<ScanHistoryItem>, IpcError> {
     let limit = limit.unwrap_or(20).clamp(1, 100);
-    sqlx::query_as::<_, (String, String, String, i64, Option<i64>, i64, i64, String, Option<String>, Option<String>)>(
-        "SELECT r.public_id, s.name, sr.state, sr.started_at, sr.finished_at, sr.complete, sr.pages_scanned, sr.counts_json, e.code, e.sanitized_message FROM scan_source_runs sr JOIN scan_runs r ON r.id = sr.scan_run_id JOIN job_sources s ON s.id = sr.source_id LEFT JOIN scan_errors e ON e.source_run_id = sr.id ORDER BY sr.started_at DESC, sr.id DESC LIMIT ?",
-    ).bind(limit).fetch_all(&state.database).await.map(|rows| rows.into_iter().map(|r| ScanHistoryItem { run_id:r.0, source_name:r.1, state:r.2, started_at:r.3, finished_at:r.4, complete:r.5 == 1, pages_scanned:r.6, counts_json:r.7, error_code:r.8, error_message:r.9 }).collect()).map_err(|_| IpcError::database())
+    sqlx::query_as::<_, (String, String, String, i64, Option<i64>, i64, i64, String, Option<String>, Option<String>, String)>(
+        "SELECT r.public_id, s.name, sr.state, sr.started_at, sr.finished_at, sr.complete, sr.pages_scanned, sr.counts_json, e.code, e.sanitized_message, r.trigger FROM scan_source_runs sr JOIN scan_runs r ON r.id = sr.scan_run_id JOIN job_sources s ON s.id = sr.source_id LEFT JOIN scan_errors e ON e.source_run_id = sr.id ORDER BY sr.started_at DESC, sr.id DESC LIMIT ?",
+    ).bind(limit).fetch_all(&state.database).await.map(|rows| rows.into_iter().map(|r| ScanHistoryItem { run_id:r.0, source_name:r.1, state:r.2, started_at:r.3, finished_at:r.4, complete:r.5 == 1, pages_scanned:r.6, counts_json:r.7, error_code:r.8, error_message:r.9, trigger:r.10 }).collect()).map_err(|_| IpcError::database())
 }
 
 #[tauri::command]
@@ -1019,7 +1031,11 @@ pub struct IpcError {
 }
 
 impl IpcError {
-    fn invalid(message: &'static str) -> Self {
+    pub(crate) fn code(&self) -> &'static str {
+        self.code
+    }
+
+    pub(crate) fn invalid(message: &'static str) -> Self {
         Self {
             code: "invalid_input",
             message,
@@ -1040,7 +1056,7 @@ impl IpcError {
             retryable: true,
         }
     }
-    fn database() -> Self {
+    pub(crate) fn database() -> Self {
         Self {
             code: "database_error",
             message: "Não foi possível concluir a operação no banco local.",
