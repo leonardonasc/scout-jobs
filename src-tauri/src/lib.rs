@@ -8,6 +8,7 @@ pub mod http_client;
 mod matching;
 mod pipeline;
 mod profile;
+mod resume;
 
 use tauri::Manager;
 
