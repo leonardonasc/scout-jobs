@@ -165,3 +165,10 @@ export function analyzeResume(
 ): Promise<AtsReport> {
   return invoke<AtsReport>("analyze_resume", { jobId, document });
 }
+
+export function exportResumeDocx(
+  jobId: string,
+  versionId: number,
+): Promise<string | null> {
+  return invoke<string | null>("export_resume_docx", { jobId, versionId });
+}

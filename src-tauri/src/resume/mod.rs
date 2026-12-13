@@ -6,6 +6,7 @@ pub mod ats;
 pub mod build;
 pub mod commands;
 pub mod document;
+pub mod docx;
 pub mod render;
 pub mod store;
 

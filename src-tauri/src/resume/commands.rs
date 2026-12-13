@@ -414,28 +414,21 @@ pub fn file_name(name: &str, company: Option<&str>, version_no: i64) -> String {
     format!("{cleaned} v{version_no}.pdf")
 }
 
-/// Exporta uma versão salva em PDF para onde a pessoa escolher.
-/// Devolve o nome do arquivo ou `None` se o diálogo for cancelado.
-#[tauri::command]
-pub async fn export_resume_pdf(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    job_id: String,
-    version_id: i64,
-) -> Result<Option<String>, ResumeError> {
+/// Diálogo nativo de salvar, aberto pelo Rust, e gravação do arquivo.
+/// Devolve o nome do arquivo e o SHA-256, ou `None` se a pessoa cancelar.
+pub(crate) async fn save_with_dialog(
+    app: &AppHandle,
+    suggested: String,
+    extension: &'static str,
+    filter: &'static str,
+    bytes: Vec<u8>,
+) -> Result<Option<(String, String)>, ResumeError> {
     use tauri_plugin_dialog::DialogExt;
-
-    let job = job(&state, &job_id).await?;
-    let (version_no, document) = store::version_document(&state.database, job.id, version_id)
-        .await?
-        .ok_or_else(|| error("not_found", "Versão não encontrada.", false))?;
-    let suggested = file_name(&document.name, job.context.company.as_deref(), version_no);
-    let bytes = blocking(move || render::pdf(&document)).await?;
 
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
-        .add_filter("PDF", &["pdf"])
+        .add_filter(filter, &[extension])
         .set_file_name(&suggested)
         .save_file(move |path| {
             let _ = sender.send(path);
@@ -453,9 +446,9 @@ pub async fn export_resume_pdf(
     let mut path = path.into_path().map_err(|_| dialog_error())?;
     if path
         .extension()
-        .is_none_or(|ext| !ext.eq_ignore_ascii_case("pdf"))
+        .is_none_or(|ext| !ext.eq_ignore_ascii_case(extension))
     {
-        path.set_extension("pdf");
+        path.set_extension(extension);
     }
     let shown = path
         .file_name()
@@ -464,16 +457,80 @@ pub async fn export_resume_pdf(
     let sha = store::sha256_hex(&bytes);
     tokio::task::spawn_blocking(move || std::fs::write(&path, &bytes))
         .await
-        .map_err(|_| error("io_error", "Não foi possível salvar o PDF.", true))?
+        .map_err(|_| error("io_error", "Não foi possível salvar o arquivo.", true))?
         .map_err(|_| {
             error(
                 "io_error",
-                "Não foi possível salvar o PDF nesse local.",
+                "Não foi possível salvar o arquivo nesse local.",
                 true,
             )
         })?;
-    store::record_export(&state.database, version_id, &shown, &sha, now_millis()).await?;
+    Ok(Some((shown, sha)))
+}
+
+async fn export_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    version_id: i64,
+    format: &'static str,
+) -> Result<Option<String>, ResumeError> {
+    let job = job(&state, &job_id).await?;
+    let (version_no, document) = store::version_document(&state.database, job.id, version_id)
+        .await?
+        .ok_or_else(|| error("not_found", "Versão não encontrada.", false))?;
+    let suggested = file_name(&document.name, job.context.company.as_deref(), version_no);
+    let (suggested, filter, bytes) = if format == "docx" {
+        let bytes = super::docx::docx(&document)
+            .map_err(|problem| error("render_error", problem.to_string(), false))?;
+        (
+            suggested.replace(".pdf", ".docx"),
+            "Documento do Word",
+            bytes,
+        )
+    } else {
+        (
+            suggested,
+            "PDF",
+            blocking(move || render::pdf(&document)).await?,
+        )
+    };
+    let Some((shown, sha)) = save_with_dialog(&app, suggested, format, filter, bytes).await? else {
+        return Ok(None);
+    };
+    store::record_export(
+        &state.database,
+        version_id,
+        format,
+        &shown,
+        &sha,
+        now_millis(),
+    )
+    .await?;
     Ok(Some(shown))
+}
+
+/// Exporta uma versão salva em PDF para onde a pessoa escolher.
+/// Devolve o nome do arquivo ou `None` se o diálogo for cancelado.
+#[tauri::command]
+pub async fn export_resume_pdf(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    version_id: i64,
+) -> Result<Option<String>, ResumeError> {
+    export_version(app, state, job_id, version_id, "pdf").await
+}
+
+/// Exporta uma versão salva em DOCX (a fonte depende do editor que abrir).
+#[tauri::command]
+pub async fn export_resume_docx(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    version_id: i64,
+) -> Result<Option<String>, ResumeError> {
+    export_version(app, state, job_id, version_id, "docx").await
 }
 
 /// Todos os currículos salvos (tela Currículos).

@@ -215,15 +215,17 @@ pub async fn version_document(
 pub async fn record_export(
     pool: &SqlitePool,
     version_id: i64,
+    format: &str,
     file_name: &str,
     sha256: &str,
     now: i64,
 ) -> Result<(), StoreError> {
     sqlx::query(
         "INSERT INTO resume_exports (version_id, format, file_name, sha256, created_at)
-         VALUES (?, 'pdf', ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?)",
     )
     .bind(version_id)
+    .bind(format)
     .bind(file_name)
     .bind(sha256)
     .bind(now)

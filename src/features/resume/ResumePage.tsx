@@ -23,6 +23,7 @@ import { AtsPanel } from "./AtsPanel";
 import {
   analyzeResume,
   cancelAiGeneration,
+  exportResumeDocx,
   exportResumePdf,
   generateResume,
   getResumeAiStatus,
@@ -270,9 +271,18 @@ export function ResumePage({ jobId }: { jobId: string }) {
   });
 
   const exportPdf = useMutation({
-    mutationFn: (versionId: number) => exportResumePdf(jobId, versionId),
+    mutationFn: ({
+      versionId,
+      format,
+    }: {
+      versionId: number;
+      format: "pdf" | "docx";
+    }) =>
+      format === "pdf"
+        ? exportResumePdf(jobId, versionId)
+        : exportResumeDocx(jobId, versionId),
     onSuccess: (name) => {
-      if (name) setMessage(`PDF salvo: ${name}`);
+      if (name) setMessage(`Arquivo salvo: ${name}`);
       void queryClient.invalidateQueries({
         queryKey: ["resume-versions", jobId],
       });
@@ -617,10 +627,30 @@ export function ResumePage({ jobId }: { jobId: string }) {
               title={dirty ? "Salve a versão antes de exportar." : undefined}
               onClick={() =>
                 working?.savedVersionId &&
-                exportPdf.mutate(working.savedVersionId)
+                exportPdf.mutate({
+                  versionId: working.savedVersionId,
+                  format: "pdf",
+                })
               }
             >
               <FileDown size={14} /> Exportar PDF
+            </Button>
+            <Button
+              className="secondary-button"
+              type="button"
+              disabled={
+                !working?.savedVersionId || dirty || exportPdf.isPending
+              }
+              title="No Word ou LibreOffice a fonte pode mudar e passar de uma página; o PDF é a versão fiel."
+              onClick={() =>
+                working?.savedVersionId &&
+                exportPdf.mutate({
+                  versionId: working.savedVersionId,
+                  format: "docx",
+                })
+              }
+            >
+              <FileDown size={14} /> DOCX
             </Button>
           </div>
           {message && (

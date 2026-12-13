@@ -515,7 +515,7 @@ mod versions {
             listed.iter().map(|v| v.version_no).collect::<Vec<_>>(),
             vec![2, 1]
         );
-        store::record_export(&state.database, second.id, "cv.pdf", "abc", 30)
+        store::record_export(&state.database, second.id, "docx", "cv.docx", "abc", 30)
             .await
             .unwrap();
         let listed = store::list_versions(&state.database, record.id)
@@ -619,5 +619,73 @@ mod ats_metric {
             .iter()
             .any(|label| label.starts_with("Sem repetição")));
         assert!(failed.iter().any(|label| label.starts_with("Texto do PDF")));
+    }
+}
+
+mod docx_export {
+    use super::{job, profile};
+    use crate::resume::build::build;
+    use crate::resume::docx::docx;
+    use std::io::Read;
+
+    #[test]
+    fn writes_a_valid_word_package_with_escaped_text_and_links() {
+        let mut document = build(&profile(), &job(), "pt").document;
+        document.summary = "Ação & coração <tag> \"aspas\"".into();
+        document.links.push(crate::resume::document::ResumeLink {
+            label: "GitHub".into(),
+            url: "https://github.com/pessoa?a=1&b=2".into(),
+        });
+        let bytes = docx(&document).expect("docx");
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("zip");
+        let mut names: Vec<String> = archive
+            .file_names()
+            .map(|name| name.unwrap().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "[Content_Types].xml",
+                "_rels/.rels",
+                "docProps/core.xml",
+                "word/_rels/document.xml.rels",
+                "word/document.xml",
+                "word/styles.xml"
+            ]
+        );
+        let mut read = |name: &str| {
+            let mut text = String::new();
+            archive
+                .by_name(name)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
+            text
+        };
+        let main = read("word/document.xml");
+        let rels = read("word/_rels/document.xml.rels");
+        for xml in [
+            &main,
+            &rels,
+            &read("word/styles.xml"),
+            &read("[Content_Types].xml"),
+        ] {
+            let mut reader = quick_xml::Reader::from_str(xml);
+            loop {
+                match reader.read_event() {
+                    Ok(quick_xml::events::Event::Eof) => break,
+                    Ok(_) => {}
+                    Err(problem) => panic!("invalid xml: {problem}"),
+                }
+            }
+        }
+        assert!(main.contains("Ação &amp; coração &lt;tag&gt;"));
+        assert!(main.contains("Heading1"));
+        assert!(main.contains("EXPERI") || main.contains("Experiência"));
+        assert!(main.contains("• Criou APIs em Node.js com PostgreSQL"));
+        assert!(rels.contains("https://github.com/pessoa?a=1&amp;b=2"));
+        assert!(rels.contains(r#"TargetMode="External""#));
+        assert!(!main.contains("Empresa Secreta"));
     }
 }
