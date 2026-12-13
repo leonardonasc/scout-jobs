@@ -2288,3 +2288,9 @@ h1 {
 .resumes-page a.secondary-button {
   text-decoration: none;
 }
+.resume-running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}

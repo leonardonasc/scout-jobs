@@ -524,3 +524,36 @@ pub async fn tailor(
     }
     Ok(Outcome::Rejected(problems))
 }
+
+// ------------------------------------------------------------ cancelamento
+
+/// Geração com IA em andamento (uma por vez; uma nova cancela a anterior).
+static RUNNING: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>> =
+    std::sync::Mutex::new(None);
+
+/// Permissão de uma geração; é avisada se a pessoa cancelar.
+pub struct Ticket(tokio::sync::oneshot::Receiver<()>);
+
+pub fn begin() -> Ticket {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    if let Ok(mut running) = RUNNING.lock() {
+        // Substituir derruba o remetente anterior, o que cancela a anterior.
+        *running = Some(sender);
+    }
+    Ticket(receiver)
+}
+
+/// Cancela a geração em andamento, se houver.
+pub fn cancel() -> bool {
+    let sender = RUNNING.lock().ok().and_then(|mut running| running.take());
+    sender.is_some_and(|sender| sender.send(()).is_ok())
+}
+
+/// Roda `work` até terminar ou até o cancelamento. Cancelar derruba a
+/// requisição ao Ollama, que então para de gerar.
+pub async fn cancellable<F: std::future::Future>(ticket: Ticket, work: F) -> Option<F::Output> {
+    tokio::select! {
+        output = work => Some(output),
+        _ = ticket.0 => None,
+    }
+}

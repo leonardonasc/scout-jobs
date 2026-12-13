@@ -200,7 +200,16 @@ pub async fn generate_resume(
         Some(model) => {
             let facts = ai::facts(&profile, &job.context, &built, language);
             let outcome = match Ollama::local() {
-                Ok(ollama) => ai::tailor(&ollama, model, &facts, built.clone(), language).await,
+                Ok(ollama) => {
+                    let ticket = ai::begin();
+                    let work = ai::tailor(&ollama, model, &facts, built.clone(), language);
+                    match ai::cancellable(ticket, work).await {
+                        Some(outcome) => outcome,
+                        None => {
+                            return Err(error("cancelled", "Geração cancelada.", false));
+                        }
+                    }
+                }
                 Err(problem) => Err(problem),
             };
             match outcome {
@@ -239,6 +248,12 @@ pub async fn generate_resume(
         generator,
         ai_notice,
     })
+}
+
+/// Cancela a geração com IA em andamento (currículo ou carta).
+#[tauri::command]
+pub async fn cancel_ai_generation() -> Result<bool, ResumeError> {
+    Ok(ai::cancel())
 }
 
 #[derive(Debug, Serialize)]

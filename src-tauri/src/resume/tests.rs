@@ -409,6 +409,30 @@ mod ai_local {
     }
 
     #[tokio::test]
+    async fn cancelling_stops_a_slow_generation() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(chat_reply(&good()).set_delay(std::time::Duration::from_secs(30)))
+            .mount(&server)
+            .await;
+        let ollama = Ollama::new(&server.uri()).unwrap();
+        let built = build(&profile(), &job(), "pt");
+        let facts = ai::facts(&profile(), &job(), &built, "pt");
+        let ticket = ai::begin();
+        let started = std::time::Instant::now();
+        let canceller = tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            ai::cancel()
+        });
+        let result = ai::cancellable(ticket, ai::tailor(&ollama, "m", &facts, built, "pt")).await;
+        assert!(result.is_none(), "cancelled");
+        assert!(canceller.await.unwrap());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(!ai::cancel(), "nothing left to cancel");
+    }
+
+    #[tokio::test]
     async fn offline_ollama_is_reported() {
         // Porta sem servidor: indisponível, sem travar.
         let ollama = Ollama::new("http://127.0.0.1:9").unwrap();

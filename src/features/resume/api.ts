@@ -134,3 +134,16 @@ export type ResumeListItem = {
 export function listResumes(): Promise<ResumeListItem[]> {
   return invoke<ResumeListItem[]>("list_resumes");
 }
+
+export function cancelAiGeneration(): Promise<boolean> {
+  return invoke<boolean>("cancel_ai_generation");
+}
+
+/** Erro de geração cancelada pela pessoa (não é falha). */
+export function isCancelled(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "cancelled"
+  );
+}

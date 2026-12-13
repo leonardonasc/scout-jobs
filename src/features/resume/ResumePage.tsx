@@ -9,15 +9,18 @@ import {
   Save,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getIpcErrorMessage, getJob } from "@/lib/tauri";
 import {
+  cancelAiGeneration,
   exportResumePdf,
   generateResume,
   getResumeAiStatus,
   getResumeVersion,
+  isCancelled,
   listResumeVersions,
   previewResume,
   type ResumeDocument,
@@ -270,8 +273,9 @@ export function ResumePage({ jobId }: { jobId: string }) {
   const pageCount = pages.length;
   const tooLong = pageCount > 1;
   const busy = generate.isPending || openVersion.isPending;
+  const generateError = isCancelled(generate.error) ? null : generate.error;
   const failure =
-    generate.error ?? openVersion.error ?? save.error ?? exportPdf.error;
+    generateError ?? openVersion.error ?? save.error ?? exportPdf.error;
   const doc = working?.document;
   const title = job.data
     ? `${job.data.title}${job.data.company ? ` — ${job.data.company}` : ""}`
@@ -360,8 +364,22 @@ export function ResumePage({ jobId }: { jobId: string }) {
         </p>
       )}
       {generate.isPending && model && (
+        <div role="status" className="resume-note resume-running">
+          <span>
+            A IA local pode levar alguns minutos, dependendo do computador.
+          </span>
+          <Button
+            className="secondary-button"
+            type="button"
+            onClick={() => void cancelAiGeneration()}
+          >
+            <X size={14} /> Cancelar
+          </Button>
+        </div>
+      )}
+      {isCancelled(generate.error) && (
         <p role="status" className="resume-note">
-          A IA local pode levar alguns minutos, dependendo do computador.
+          Geração cancelada. O rascunho anterior continua na tela.
         </p>
       )}
 
