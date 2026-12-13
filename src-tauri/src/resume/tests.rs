@@ -689,3 +689,160 @@ mod docx_export {
         assert!(!main.contains("Empresa Secreta"));
     }
 }
+
+mod letters {
+    use super::{job, profile};
+    use crate::resume::ai::{self, Ollama, TextOutcome};
+    use crate::resume::build::build;
+    use crate::resume::letters::{signature, template_answer, template_letter};
+    use crate::resume::render::letter_pdf;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn template_letter_uses_only_profile_facts() {
+        let letter = template_letter(&profile(), &job(), "pt");
+        assert!(letter.starts_with("Olá, equipe Empresa Beta,"));
+        assert!(letter.contains("Tenho interesse na vaga de Desenvolvedor(a) Full Stack."));
+        assert!(letter.contains("Node.js, Docker"), "{letter}");
+        assert!(letter.contains(
+            "Como Desenvolvedora na Empresa Alfa: criou APIs em Node.js com PostgreSQL."
+        ));
+        assert!(
+            !letter.contains("Kubernetes"),
+            "unproven requirement is not claimed"
+        );
+        assert!(!letter.contains("Empresa Secreta"));
+        let english = template_letter(&profile(), &job(), "en");
+        assert!(english.contains("I am interested in the Desenvolvedor(a) Full Stack position."));
+        let signed = signature(&profile(), "pt");
+        assert!(signed.contains("Pessoa Exemplo"));
+        // Assinatura é local (não vai à IA): "sem IA" aparece, "privado" não.
+        assert!(signed.contains("pessoa@example.com"));
+        let mut private = profile();
+        private.basics.visibility.contact = "private".into();
+        assert!(!signature(&private, "pt").contains("pessoa@example.com"));
+    }
+
+    #[test]
+    fn template_answer_picks_facts_related_to_the_question() {
+        let answer = template_answer(
+            &profile(),
+            &job(),
+            "Conte sobre um processo de deploy que você organizou",
+            "pt",
+        );
+        let facts_line = answer.lines().last().unwrap();
+        assert!(
+            facts_line.starts_with(
+                "Como Desenvolvedora na Empresa Alfa: organizou o processo de deploy."
+            ),
+            "{answer}"
+        );
+    }
+
+    #[test]
+    fn letter_pdf_is_one_page_with_text() {
+        let bytes = letter_pdf(
+            "Pessoa Exemplo",
+            &["pessoa@example.com".to_string()],
+            "Primeiro parágrafo com ação.\n\nSegundo #parágrafo $x$.",
+            "pt",
+        )
+        .unwrap();
+        let parsed = lopdf::Document::load_mem(&bytes).unwrap();
+        assert_eq!(parsed.get_pages().len(), 1);
+        let text = parsed.extract_text(&[1]).unwrap();
+        assert!(text.contains("Primeiro parágrafo com ação."));
+        assert!(text.contains("Segundo #parágrafo $x$."), "{text}");
+    }
+
+    #[test]
+    fn free_text_check_allows_job_title_but_not_unproven_claims() {
+        let built = build(&profile(), &job(), "pt");
+        let facts = ai::facts(&profile(), &job(), &built, "pt");
+        let fine = "Tenho interesse na vaga de Desenvolvedor(a) Full Stack na Empresa Beta. Criei APIs em Node.js com PostgreSQL.";
+        assert!(
+            facts.check_text(fine, &job()).is_empty(),
+            "{:?}",
+            facts.check_text(fine, &job())
+        );
+        let invented = "Tenho 8 anos com Kubernetes.";
+        let problems = facts.check_text(invented, &job()).join(" ");
+        assert!(
+            problems.contains("kubernetes") && problems.contains("número 8"),
+            "{problems}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ai_letter_is_validated_and_repaired_once() {
+        let server = MockServer::start().await;
+        let reply = |text: &str| {
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "content": serde_json::json!({ "text": text }).to_string() }
+            }))
+        };
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .and(wiremock::matchers::body_string_contains("Corrija"))
+            .respond_with(reply("Criei APIs em Node.js com PostgreSQL."))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(reply("Lidero times de Kubernetes há 9 anos."))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        let ollama = Ollama::new(&server.uri()).unwrap();
+        let built = build(&profile(), &job(), "pt");
+        let facts = ai::facts(&profile(), &job(), &built, "pt");
+        let outcome = ai::write_text(&ollama, "m", &facts, &job(), "Carta", "pt")
+            .await
+            .unwrap();
+        let TextOutcome::Written(text) = outcome else {
+            panic!("expected text")
+        };
+        assert_eq!(text, "Criei APIs em Node.js com PostgreSQL.");
+        let first =
+            String::from_utf8_lossy(&server.received_requests().await.unwrap()[0].body).to_string();
+        assert!(!first.contains("pessoa@example.com"));
+        assert!(first.contains("task") && first.contains("Carta"));
+    }
+
+    #[tokio::test]
+    async fn saved_letters_keep_a_profile_snapshot() {
+        use crate::resume::letters::{insert, list, SaveLetter};
+        let root = tempfile::tempdir().expect("temp dir");
+        let state = crate::bootstrap::initialize_at(root.path())
+            .await
+            .expect("start");
+        let job_id: i64 = sqlx::query_scalar(
+            "INSERT INTO jobs (title, first_seen_at, last_seen_at, content_hash, created_at, updated_at)
+             VALUES ('Dev', 1, 1, 'h', 1, 1) RETURNING id",
+        )
+        .fetch_one(&state.database)
+        .await
+        .unwrap();
+        let letter = SaveLetter {
+            job_id: String::new(),
+            kind: "answer".into(),
+            question: Some("Por quê?".into()),
+            language: "pt".into(),
+            generator: "ats-classic".into(),
+            content: "Porque sim.".into(),
+        };
+        insert(&state.database, job_id, &letter, Some("Por quê?"), 5)
+            .await
+            .unwrap();
+        insert(&state.database, job_id, &letter, Some("Por quê?"), 6)
+            .await
+            .unwrap();
+        let saved = list(&state.database, job_id).await.unwrap();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].created_at, 6);
+        assert_eq!(saved[0].question.as_deref(), Some("Por quê?"));
+    }
+}

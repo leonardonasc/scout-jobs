@@ -172,3 +172,54 @@ export function exportResumeDocx(
 ): Promise<string | null> {
   return invoke<string | null>("export_resume_docx", { jobId, versionId });
 }
+
+export type LetterKind = "letter" | "answer";
+
+export type LetterDraft = {
+  text: string;
+  language: "pt" | "en";
+  generator: string;
+  aiNotice: string | null;
+};
+
+export type SavedLetter = {
+  id: number;
+  kind: LetterKind;
+  question: string | null;
+  language: "pt" | "en";
+  generator: string;
+  content: string;
+  createdAt: number;
+};
+
+export function generateLetter(request: {
+  jobId: string;
+  kind: LetterKind;
+  question: string | null;
+  language: "pt" | "en" | null;
+  model: string | null;
+}): Promise<LetterDraft> {
+  return invoke<LetterDraft>("generate_letter", { request });
+}
+
+export function saveLetter(letter: {
+  jobId: string;
+  kind: LetterKind;
+  question: string | null;
+  language: "pt" | "en";
+  generator: string;
+  content: string;
+}): Promise<SavedLetter> {
+  return invoke<SavedLetter>("save_letter", { letter });
+}
+
+export function listLetters(jobId: string): Promise<SavedLetter[]> {
+  return invoke<SavedLetter[]>("list_letters", { jobId });
+}
+
+export function exportLetterPdf(
+  jobId: string,
+  letterId: number,
+): Promise<string | null> {
+  return invoke<string | null>("export_letter_pdf", { jobId, letterId });
+}

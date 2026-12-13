@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   FileDown,
   LoaderCircle,
+  Mail,
   RefreshCw,
   Save,
   Sparkles,
@@ -321,9 +322,18 @@ export function ResumePage({ jobId }: { jobId: string }) {
           <h1>Otimizar currículo</h1>
           <p className="page-lede">{title}</p>
         </div>
-        <Link className="secondary-button" to="/jobs">
-          <ArrowLeft size={14} /> Voltar às vagas
-        </Link>
+        <div className="resume-actions">
+          <Link
+            className="secondary-button"
+            to="/resumes/$jobId/letters"
+            params={{ jobId }}
+          >
+            <Mail size={14} /> Carta e respostas
+          </Link>
+          <Link className="secondary-button" to="/jobs">
+            <ArrowLeft size={14} /> Voltar às vagas
+          </Link>
+        </div>
       </div>
 
       <fieldset className="resume-toolbar">

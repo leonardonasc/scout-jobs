@@ -22,6 +22,12 @@ pub struct ResumeError {
     field: Option<String>,
 }
 
+impl ResumeError {
+    pub fn new(code: &'static str, message: impl Into<String>, retryable: bool) -> Self {
+        error(code, message, retryable)
+    }
+}
+
 fn error(code: &'static str, message: impl Into<String>, retryable: bool) -> ResumeError {
     ResumeError {
         code,
@@ -62,7 +68,7 @@ impl From<super::document::DocumentError> for ResumeError {
     }
 }
 
-fn now_millis() -> i64 {
+pub(crate) fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -143,7 +149,7 @@ pub struct Draft {
     pub ai_notice: Option<String>,
 }
 
-fn valid_model(model: &str) -> bool {
+pub(crate) fn valid_model(model: &str) -> bool {
     !model.is_empty()
         && model.len() <= 200
         && model
@@ -304,7 +310,7 @@ pub async fn preview_resume(document: ResumeDocument) -> Result<Preview, ResumeE
     })
 }
 
-fn valid_generator(generator: &str) -> bool {
+pub(crate) fn valid_generator(generator: &str) -> bool {
     generator == super::build::TEMPLATE_KEY
         || generator.strip_prefix("ollama:").is_some_and(valid_model)
 }

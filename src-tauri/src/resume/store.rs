@@ -65,6 +65,32 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
+/// Cópia do perfil atual (deduplicada pelo hash). Devolve id e revisão.
+pub async fn snapshot_profile(
+    tx: &mut sqlx::SqliteConnection,
+    now: i64,
+) -> Result<(i64, i64), StoreError> {
+    let profile = load_profile(tx).await.map_err(|_| StoreError::Profile)?;
+    let content = serde_json::to_string(&profile)?;
+    let hash = sha256_hex(content.as_bytes());
+    sqlx::query(
+        "INSERT INTO profile_snapshots (revision, content_json, content_hash, created_at)
+         VALUES (?, ?, ?, ?) ON CONFLICT(content_hash) DO NOTHING",
+    )
+    .bind(profile.revision)
+    .bind(&content)
+    .bind(&hash)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    Ok(
+        sqlx::query_as("SELECT id, revision FROM profile_snapshots WHERE content_hash = ?")
+            .bind(&hash)
+            .fetch_one(&mut *tx)
+            .await?,
+    )
+}
+
 pub struct NewVersion<'a> {
     pub job: &'a JobRecord,
     pub document: &'a ResumeDocument,
@@ -79,26 +105,7 @@ pub async fn save_version(
     new: NewVersion<'_>,
 ) -> Result<VersionSummary, StoreError> {
     let mut tx = pool.begin().await?;
-    let profile = load_profile(&mut tx)
-        .await
-        .map_err(|_| StoreError::Profile)?;
-    let content = serde_json::to_string(&profile)?;
-    let hash = sha256_hex(content.as_bytes());
-    sqlx::query(
-        "INSERT INTO profile_snapshots (revision, content_json, content_hash, created_at)
-         VALUES (?, ?, ?, ?) ON CONFLICT(content_hash) DO NOTHING",
-    )
-    .bind(profile.revision)
-    .bind(&content)
-    .bind(&hash)
-    .bind(new.now)
-    .execute(&mut *tx)
-    .await?;
-    let (snapshot_id, revision): (i64, i64) =
-        sqlx::query_as("SELECT id, revision FROM profile_snapshots WHERE content_hash = ?")
-            .bind(&hash)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (snapshot_id, revision) = snapshot_profile(&mut tx, new.now).await?;
 
     let title = match &new.job.context.company {
         Some(company) => format!("{} — {company}", new.job.context.title),

@@ -7,6 +7,7 @@ pub mod build;
 pub mod commands;
 pub mod document;
 pub mod docx;
+pub mod letters;
 pub mod render;
 pub mod store;
 

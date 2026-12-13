@@ -2334,3 +2334,7 @@ h1 {
 .ats-checks li.fail {
   color: var(--danger);
 }
+.letters-question {
+  max-width: 900px;
+  margin-bottom: 14px;
+}

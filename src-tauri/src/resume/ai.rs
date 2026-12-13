@@ -104,11 +104,16 @@ impl Ollama {
     }
 
     /// Uma conversa com saída JSON restrita ao esquema; devolve o conteúdo.
-    async fn chat(&self, model: &str, messages: &[Value]) -> Result<String, AiError> {
+    async fn chat(
+        &self,
+        model: &str,
+        messages: &[Value],
+        schema: Value,
+    ) -> Result<String, AiError> {
         let body = json!({
             "model": model,
             "stream": false,
-            "format": output_schema(),
+            "format": schema,
             "options": { "temperature": 0.2 },
             "messages": messages,
         });
@@ -500,7 +505,7 @@ pub async fn tailor(
     ];
     let mut problems = Vec::new();
     for attempt in 0..2 {
-        let content = ollama.chat(model, &messages).await?;
+        let content = ollama.chat(model, &messages, output_schema()).await?;
         problems = match parse(&content) {
             Ok(proposal) => {
                 let found = validate(&proposal, facts);
@@ -556,4 +561,107 @@ pub async fn cancellable<F: std::future::Future>(ticket: Ticket, work: F) -> Opt
         output = work => Some(output),
         _ = ticket.0 => None,
     }
+}
+
+// ------------------------------------------------------- cartas e respostas
+
+const MAX_TEXT_CHARS: usize = 3_000;
+
+impl Facts {
+    /// Problemas de um texto livre: tecnologias ou números que não estão no
+    /// perfil. Título e empresa da vaga podem ser citados (não são fatos sobre
+    /// a pessoa) e saem antes da checagem.
+    pub fn check_text(&self, text: &str, job: &JobContext) -> Vec<String> {
+        let mut problems = Vec::new();
+        if text.chars().count() > MAX_TEXT_CHARS {
+            problems.push("texto longo demais".to_string());
+        }
+        let mut cleaned = fold(text);
+        for quoted in [Some(job.title.as_str()), job.company.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            let quoted = fold(quoted);
+            if !quoted.trim().is_empty() {
+                cleaned = cleaned.replace(quoted.trim(), " ");
+            }
+        }
+        for term in terms(&cleaned) {
+            if !self.all_terms.contains(&term) {
+                problems.push(format!("cita {term}, que não está no perfil"));
+            }
+        }
+        for number in numbers(&cleaned) {
+            if !self.all_numbers.contains(&number) {
+                problems.push(format!("cita o número {number}, que não está no perfil"));
+            }
+        }
+        problems
+    }
+}
+
+/// Texto livre pedido à IA (carta ou resposta).
+pub enum TextOutcome {
+    Written(String),
+    Rejected(Vec<String>),
+}
+
+fn text_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": { "text": { "type": "string" } },
+        "required": ["text"]
+    })
+}
+
+/// Escreve carta ou resposta só com os fatos do contexto; uma correção.
+pub async fn write_text(
+    ollama: &Ollama,
+    model: &str,
+    facts: &Facts,
+    job: &JobContext,
+    task: &str,
+    language: &str,
+) -> Result<TextOutcome, AiError> {
+    let mut context = facts.context.clone();
+    context["task"] = Value::String(truncate(task, 1_200));
+    context["company"] = json!(job.company);
+    let mut messages = vec![
+        json!({
+            "role": "system",
+            "content": format!(
+                "{}\n8. Escreva o texto pedido em 'task', em até 250 palavras, em parágrafos separados por linha em branco, sem assinatura nem contato (o app insere). Responda com {{\"text\": ...}}.",
+                system_prompt(language)
+            ),
+        }),
+        json!({ "role": "user", "content": context.to_string() }),
+    ];
+    let mut problems = Vec::new();
+    for attempt in 0..2 {
+        let content = ollama.chat(model, &messages, text_schema()).await?;
+        let text = serde_json::from_str::<Value>(&content)
+            .ok()
+            .and_then(|value| value["text"].as_str().map(|text| text.trim().to_string()))
+            .filter(|text| !text.is_empty());
+        problems = match &text {
+            Some(text) => facts.check_text(text, job),
+            None => vec!["a resposta não é o JSON pedido".to_string()],
+        };
+        if problems.is_empty() {
+            if let Some(text) = text {
+                return Ok(TextOutcome::Written(text));
+            }
+        }
+        if attempt == 0 {
+            messages.push(json!({ "role": "assistant", "content": truncate(&content, 8_000) }));
+            messages.push(json!({
+                "role": "user",
+                "content": format!(
+                    "O texto viola as regras. Corrija e devolva o JSON completo. Problemas: {}",
+                    problems.join("; ")
+                ),
+            }));
+        }
+    }
+    Ok(TextOutcome::Rejected(problems))
 }

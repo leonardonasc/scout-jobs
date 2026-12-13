@@ -108,17 +108,45 @@ fn labels(language: &str) -> serde_json::Value {
 fn compile(document: &ResumeDocument) -> Result<PagedDocument, RenderError> {
     let mut data = serde_json::to_value(document).map_err(|_| RenderError::Layout)?;
     data["labels"] = labels(&document.language);
+    compile_source(TEMPLATE, &data)
+}
+
+/// Compila um modelo fixo do app com os dados em `/data.json`.
+fn compile_source(template: &str, data: &serde_json::Value) -> Result<PagedDocument, RenderError> {
     let path = VirtualPath::new("main.typ").map_err(|_| RenderError::Layout)?;
     let world = ResumeWorld {
         main: Source::new(
             FileId::new(RootedPath::new(VirtualRoot::Project, path)),
-            TEMPLATE.into(),
+            template.into(),
         ),
-        data: Bytes::new(serde_json::to_vec(&data).map_err(|_| RenderError::Layout)?),
+        data: Bytes::new(serde_json::to_vec(data).map_err(|_| RenderError::Layout)?),
     };
     typst::compile::<PagedDocument>(&world)
         .output
         .map_err(|_| RenderError::Layout)
+}
+
+const LETTER_TEMPLATE: &str = include_str!("letter.typ");
+
+/// PDF de carta ou resposta: nome, contato e o texto em parágrafos.
+pub fn letter_pdf(
+    name: &str,
+    contact: &[String],
+    body: &str,
+    language: &str,
+) -> Result<Vec<u8>, RenderError> {
+    let data = serde_json::json!({
+        "name": name,
+        "contact": contact,
+        "paragraphs": body
+            .split("\n\n")
+            .map(str::trim)
+            .filter(|paragraph| !paragraph.is_empty())
+            .collect::<Vec<_>>(),
+        "language": language,
+    });
+    let compiled = compile_source(LETTER_TEMPLATE, &data)?;
+    typst_pdf::pdf(&compiled, &typst_pdf::PdfOptions::default()).map_err(|_| RenderError::Export)
 }
 
 /// Quantas páginas o documento ocupa.
