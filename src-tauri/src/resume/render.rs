@@ -131,6 +131,19 @@ pub fn pdf(document: &ResumeDocument) -> Result<Vec<u8>, RenderError> {
     typst_pdf::pdf(&compiled, &typst_pdf::PdfOptions::default()).map_err(|_| RenderError::Export)
 }
 
+/// PDF e o texto que um leitor extrai dele (como um ATS faria).
+pub fn pdf_and_text(document: &ResumeDocument) -> Result<(usize, Option<String>), RenderError> {
+    let compiled = compile(document)?;
+    let pages = compiled.pages().len();
+    let bytes = typst_pdf::pdf(&compiled, &typst_pdf::PdfOptions::default())
+        .map_err(|_| RenderError::Export)?;
+    let text = lopdf::Document::load_mem(&bytes).ok().and_then(|parsed| {
+        let numbers: Vec<u32> = parsed.get_pages().keys().copied().collect();
+        parsed.extract_text(&numbers).ok()
+    });
+    Ok((pages, text))
+}
+
 /// Pré-visualização: SVG de cada página, mesmo layout do PDF.
 pub fn svg_pages(document: &ResumeDocument) -> Result<Vec<String>, RenderError> {
     let compiled = compile(document)?;

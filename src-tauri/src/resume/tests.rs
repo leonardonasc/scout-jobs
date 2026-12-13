@@ -570,3 +570,54 @@ mod versions {
         assert_eq!(file_name("Ana", None, 1), "Curriculo - Ana v1.pdf");
     }
 }
+
+mod ats_metric {
+    use super::{job, profile};
+    use crate::resume::ats::analyze;
+    use crate::resume::build::build;
+    use crate::resume::render::pdf_and_text;
+
+    #[test]
+    fn coverage_compares_document_with_what_the_profile_proves() {
+        let mut profile = profile();
+        profile.experiences[0].stacks.push("PostgreSQL".into());
+        let mut document = build(&profile, &job(), "pt").document;
+        let (pages, text) = pdf_and_text(&document).unwrap();
+        let report = analyze(&document, &job(), &profile, pages, text.as_deref());
+        // Requisitos: PostgreSQL, Node.js, Kubernetes (3 cada), Docker (1).
+        assert_eq!(report.present, vec!["PostgreSQL", "Node.js", "Docker"]);
+        assert_eq!(report.unproven, vec!["Kubernetes"]);
+        assert_eq!(report.coverage, Some(70));
+        assert_eq!(report.achievable, Some(70));
+        assert!(
+            report.checks.iter().all(|check| check.ok),
+            "{:?}",
+            report.checks
+        );
+
+        // Tirar Docker da versão: comprovado, mas omitido.
+        document.skills.retain(|skill| skill != "Docker");
+        document.projects.clear();
+        let report = analyze(&document, &job(), &profile, 1, text.as_deref());
+        assert_eq!(report.omitted, vec!["Docker"]);
+        assert_eq!((report.coverage, report.achievable), (Some(60), Some(70)));
+    }
+
+    #[test]
+    fn flags_keyword_stuffing_and_long_documents() {
+        let mut document = build(&profile(), &job(), "pt").document;
+        document.summary = "Node.js ".repeat(10);
+        let report = analyze(&document, &job(), &profile(), 2, None);
+        let failed: Vec<&str> = report
+            .checks
+            .iter()
+            .filter(|check| !check.ok)
+            .map(|check| check.label.as_str())
+            .collect();
+        assert!(failed.iter().any(|label| label.starts_with("Uma página")));
+        assert!(failed
+            .iter()
+            .any(|label| label.starts_with("Sem repetição")));
+        assert!(failed.iter().any(|label| label.starts_with("Texto do PDF")));
+    }
+}

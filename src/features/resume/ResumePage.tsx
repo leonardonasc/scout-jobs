@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import {
   AlertCircle,
@@ -14,7 +19,9 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getIpcErrorMessage, getJob } from "@/lib/tauri";
+import { AtsPanel } from "./AtsPanel";
 import {
+  analyzeResume,
   cancelAiGeneration,
   exportResumePdf,
   generateResume,
@@ -229,6 +236,21 @@ export function ResumePage({ jobId }: { jobId: string }) {
     }, 600);
     return () => window.clearTimeout(timer);
   }, [documentJson, previewMutate]);
+
+  // Métrica ATS do documento em edição (também com uma pequena espera).
+  const [atsJson, setAtsJson] = useState("");
+  useEffect(() => {
+    if (!documentJson) return;
+    const timer = window.setTimeout(() => setAtsJson(documentJson), 700);
+    return () => window.clearTimeout(timer);
+  }, [documentJson]);
+  const ats = useQuery({
+    queryKey: ["resume-ats", jobId, atsJson],
+    queryFn: () => analyzeResume(jobId, JSON.parse(atsJson) as ResumeDocument),
+    enabled: atsJson !== "",
+    placeholderData: keepPreviousData,
+    retry: 0,
+  });
 
   const save = useMutation({
     mutationFn: () => {
@@ -612,6 +634,7 @@ export function ResumePage({ jobId }: { jobId: string }) {
               {dirty ? " · não salvo (revise antes de salvar)" : ""}
             </p>
           )}
+          {ats.data && working && <AtsPanel report={ats.data} />}
           <div className="resume-preview">
             {pages.map((page, index) => (
               <img

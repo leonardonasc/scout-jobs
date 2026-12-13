@@ -2,6 +2,7 @@
 //! opcional com validação, renderização em PDF de uma página e versões.
 
 pub mod ai;
+pub mod ats;
 pub mod build;
 pub mod commands;
 pub mod document;

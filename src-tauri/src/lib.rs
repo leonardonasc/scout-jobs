@@ -42,6 +42,7 @@ pub fn run() -> Result<(), tauri::Error> {
             resume::commands::generate_resume,
             resume::commands::cancel_ai_generation,
             resume::commands::preview_resume,
+            resume::commands::analyze_resume,
             resume::commands::save_resume_version,
             resume::commands::list_resume_versions,
             resume::commands::list_resumes,

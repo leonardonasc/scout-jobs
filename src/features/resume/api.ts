@@ -147,3 +147,21 @@ export function isCancelled(error: unknown): boolean {
     (error as { code?: unknown }).code === "cancelled"
   );
 }
+
+export type AtsCheck = { label: string; ok: boolean; detail: string | null };
+
+export type AtsReport = {
+  coverage: number | null;
+  achievable: number | null;
+  present: string[];
+  omitted: string[];
+  unproven: string[];
+  checks: AtsCheck[];
+};
+
+export function analyzeResume(
+  jobId: string,
+  document: ResumeDocument,
+): Promise<AtsReport> {
+  return invoke<AtsReport>("analyze_resume", { jobId, document });
+}

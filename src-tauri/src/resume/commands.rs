@@ -250,6 +250,36 @@ pub async fn generate_resume(
     })
 }
 
+/// Métrica ATS do documento em edição contra a vaga.
+#[tauri::command]
+pub async fn analyze_resume(
+    state: State<'_, AppState>,
+    job_id: String,
+    document: ResumeDocument,
+) -> Result<super::ats::AtsReport, ResumeError> {
+    let job = job(&state, &job_id).await?;
+    let document = document.validated()?;
+    let profile = {
+        let mut connection = state
+            .database
+            .acquire()
+            .await
+            .map_err(|_| database_error())?;
+        load_profile(&mut connection)
+            .await
+            .map_err(|_| database_error())?
+    };
+    let rendered = document.clone();
+    let (pages, text) = blocking(move || render::pdf_and_text(&rendered)).await?;
+    Ok(super::ats::analyze(
+        &document,
+        &job.context,
+        &profile,
+        pages,
+        text.as_deref(),
+    ))
+}
+
 /// Cancela a geração com IA em andamento (currículo ou carta).
 #[tauri::command]
 pub async fn cancel_ai_generation() -> Result<bool, ResumeError> {
