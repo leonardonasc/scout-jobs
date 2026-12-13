@@ -20,6 +20,7 @@ import {
   inspectDataImport,
 } from "../../lib/tauri";
 import { BackgroundCard } from "./BackgroundCard";
+import { StorageCard } from "./StorageCard";
 
 const ROWS: { key: Exclude<keyof DataCounts, "profileName">; label: string }[] =
   [
@@ -313,13 +314,15 @@ export function SettingsPage() {
 
       <BackgroundCard />
 
+      <StorageCard />
+
       <section className="diagnostic-card settings-card settings-planned">
         <div className="card-heading">
           <div>
             <h2>Em breve</h2>
             <p>
-              Modos econômico e jogo, cota de armazenamento e backups
-              automáticos diários (Fases 6 e 9 do roadmap).
+              Modos econômico e jogo e backups automáticos diários (Fases 6 e 9
+              do roadmap).
             </p>
           </div>
         </div>

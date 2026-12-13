@@ -398,3 +398,13 @@ export function getNotificationsEnabled(): Promise<boolean> {
 export function setNotifications(enabled: boolean): Promise<boolean> {
   return invoke<boolean>("set_notifications", { enabled });
 }
+
+export type StorageUsage = {
+  total: number;
+  limit: number;
+  areas: Array<{ key: string; label: string; bytes: number }>;
+};
+
+export function getStorageUsage(): Promise<StorageUsage> {
+  return invoke<StorageUsage>("get_storage_usage");
+}

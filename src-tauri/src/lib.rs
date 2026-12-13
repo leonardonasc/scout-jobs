@@ -12,6 +12,7 @@ mod pipeline;
 mod profile;
 mod resume;
 mod scheduler;
+mod storage;
 mod tray;
 
 use tauri::Manager;
@@ -105,7 +106,8 @@ pub fn run() -> Result<(), tauri::Error> {
             scheduler::get_notifications_enabled,
             scheduler::set_notifications,
             autostart::get_autostart,
-            autostart::set_autostart
+            autostart::set_autostart,
+            storage::get_storage_usage
         ])
         .run(tauri::generate_context!())
 }

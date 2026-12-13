@@ -54,43 +54,45 @@ export function BackgroundCard() {
           </p>
         </div>
       </div>
-      <label className="settings-toggle" htmlFor={checkboxId}>
-        <input
-          id={checkboxId}
-          className="settings-toggle-input"
-          type="checkbox"
-          checked={autostart.data ?? false}
-          disabled={autostart.isPending || change.isPending}
-          onChange={(event) => change.mutate(event.target.checked)}
-        />
-        <span>
-          Abrir o Scout junto com o Windows, já na bandeja
-          <small className="settings-toggle-note">
-            Desligado por padrão. Vale só para o seu usuário.
-          </small>
-        </span>
-      </label>
-      <label className="settings-toggle" htmlFor={notifyId}>
-        <input
-          id={notifyId}
-          className="settings-toggle-input"
-          type="checkbox"
-          checked={notify.data ?? false}
-          disabled={notify.isPending || changeNotify.isPending}
-          onChange={(event) => changeNotify.mutate(event.target.checked)}
-        />
-        <span>
-          Avisar quando a coleta automática encontrar vagas novas
-          <small className="settings-toggle-note">
-            Notificação do Windows só com a contagem (sem dados da vaga).
-          </small>
-        </span>
-      </label>
-      {failure && (
-        <p className="inline-error" role="alert">
-          <AlertCircle size={14} /> {getIpcErrorMessage(failure)}
-        </p>
-      )}
+      <div className="settings-body">
+        <label className="settings-toggle" htmlFor={checkboxId}>
+          <input
+            id={checkboxId}
+            className="settings-toggle-input"
+            type="checkbox"
+            checked={autostart.data ?? false}
+            disabled={autostart.isPending || change.isPending}
+            onChange={(event) => change.mutate(event.target.checked)}
+          />
+          <span>
+            Abrir o Scout junto com o Windows, já na bandeja
+            <small className="settings-toggle-note">
+              Desligado por padrão. Vale só para o seu usuário.
+            </small>
+          </span>
+        </label>
+        <label className="settings-toggle" htmlFor={notifyId}>
+          <input
+            id={notifyId}
+            className="settings-toggle-input"
+            type="checkbox"
+            checked={notify.data ?? false}
+            disabled={notify.isPending || changeNotify.isPending}
+            onChange={(event) => changeNotify.mutate(event.target.checked)}
+          />
+          <span>
+            Avisar quando a coleta automática encontrar vagas novas
+            <small className="settings-toggle-note">
+              Notificação do Windows só com a contagem (sem dados da vaga).
+            </small>
+          </span>
+        </label>
+        {failure && (
+          <p className="inline-error" role="alert">
+            <AlertCircle size={14} /> {getIpcErrorMessage(failure)}
+          </p>
+        )}
+      </div>
     </section>
   );
 }

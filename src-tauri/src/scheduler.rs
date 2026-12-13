@@ -53,6 +53,8 @@ struct Inner {
     /// Depois de uma rodada sem rede: tenta de novo antes de 1 h.
     retry_offline: bool,
     offline_streak: u32,
+    /// Última limpeza segura (diária).
+    last_cleanup: Option<i64>,
 }
 
 /// Estado do agendador, gerenciado pelo Tauri ao lado de `AppState`.
@@ -324,12 +326,36 @@ pub fn start(app: AppHandle) {
     });
 }
 
+const CLEANUP_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Limpeza segura ao abrir e uma vez por dia (só arquivos internos conhecidos).
+async fn daily_cleanup(state: &AppState, scheduler: &Scheduler) {
+    let now = now_millis();
+    let due = scheduler.with(|inner| {
+        let due = inner
+            .last_cleanup
+            .is_none_or(|last| now - last >= CLEANUP_EVERY_MS);
+        if due {
+            inner.last_cleanup = Some(now);
+        }
+        due
+    });
+    if due {
+        let root = state.app_data_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::storage::cleanup(&root, std::time::SystemTime::now())
+        })
+        .await;
+    }
+}
+
 async fn cycle(app: &AppHandle, trigger: &'static str) {
     let (Some(state), Some(scheduler)) =
         (app.try_state::<AppState>(), app.try_state::<Scheduler>())
     else {
         return;
     };
+    daily_cleanup(&state, &scheduler).await;
     let pool = &state.database;
     let paused = paused_until(pool).await.unwrap_or(None);
     let active = active_sources(pool).await;
