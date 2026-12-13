@@ -117,6 +117,8 @@ export type ScanHistoryItem = {
   countsJson: string;
   errorCode: string | null;
   errorMessage: string | null;
+  /** manual, startup (ao abrir) ou scheduled (a cada hora). */
+  trigger: string;
 };
 
 export type JobDetail = Omit<
@@ -350,4 +352,59 @@ export function getStudyRadar(
     workplace: workplace || null,
     role,
   });
+}
+
+export type SchedulerStatus = {
+  pausedUntil: number | null;
+  pausedIndefinitely: boolean;
+  runningSource: string | null;
+  lastCycleAt: number | null;
+  nextCheckAt: number | null;
+  offline: boolean;
+  activeSources: number;
+};
+
+export function getSchedulerStatus(): Promise<SchedulerStatus> {
+  return invoke<SchedulerStatus>("get_scheduler_status");
+}
+
+/** Sem `minutes`, pausa até retomar. */
+export function pauseCollections(minutes?: number): Promise<SchedulerStatus> {
+  return invoke<SchedulerStatus>("pause_collections", {
+    minutes: minutes ?? null,
+  });
+}
+
+export function resumeCollections(): Promise<SchedulerStatus> {
+  return invoke<SchedulerStatus>("resume_collections");
+}
+
+export function collectAllNow(): Promise<void> {
+  return invoke<void>("collect_all_now");
+}
+
+export function getAutostart(): Promise<boolean> {
+  return invoke<boolean>("get_autostart");
+}
+
+export function setAutostart(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_autostart", { enabled });
+}
+
+export function getNotificationsEnabled(): Promise<boolean> {
+  return invoke<boolean>("get_notifications_enabled");
+}
+
+export function setNotifications(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_notifications", { enabled });
+}
+
+export type StorageUsage = {
+  total: number;
+  limit: number;
+  areas: Array<{ key: string; label: string; bytes: number }>;
+};
+
+export function getStorageUsage(): Promise<StorageUsage> {
+  return invoke<StorageUsage>("get_storage_usage");
 }

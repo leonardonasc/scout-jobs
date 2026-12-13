@@ -4,6 +4,7 @@ import {
   createRouter,
   Outlet,
 } from "@tanstack/react-router";
+import { ActivityPage } from "./features/activity/ActivityPage";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
 import { JobsPage } from "./features/jobs/JobsPage";
 import {
@@ -86,7 +87,7 @@ const sourcesRoute = createRoute({
 const activityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/activity",
-  component: () => <PlaceholderPage screen={PLANNED.activity} />,
+  component: ActivityPage,
 });
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
