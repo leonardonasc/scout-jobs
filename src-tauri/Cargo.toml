@@ -40,3 +40,12 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_Fil
 [dev-dependencies]
 tempfile = "3"
 wiremock = "0.6.5"
+
+# Menos informação de debug no perfil dev: o cache em target/debug chegou a
+# 60 GB. Linhas e arquivos continuam nos backtraces do próprio app; as
+# dependências não guardam debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
