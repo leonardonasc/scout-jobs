@@ -4,11 +4,13 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   BriefcaseBusiness,
   ExternalLink,
+  FileText,
   Search,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -310,6 +312,13 @@ export function JobsPage() {
                     >
                       <ExternalLink size={14} /> Abrir vaga no navegador
                     </Button>
+                    <Link
+                      className="secondary-button"
+                      to="/resumes/$jobId"
+                      params={{ jobId: job.publicId }}
+                    >
+                      <FileText size={14} /> Otimizar currículo para esta vaga
+                    </Link>
                   </div>
                   {selectedJob === job.publicId && (
                     <section

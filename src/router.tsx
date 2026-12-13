@@ -12,6 +12,7 @@ import {
 } from "./features/placeholders/PlaceholderPage";
 import { ProfilePage } from "./features/profile/ProfilePage";
 import { RadarPage } from "./features/radar/RadarPage";
+import { ResumePage } from "./features/resume/ResumePage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { SourcesPage } from "./features/sources/SourcesPage";
 import { AppShell } from "./shell/AppShell";
@@ -33,6 +34,14 @@ const jobsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/jobs",
   component: JobsPage,
+});
+const resumeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/resumes/$jobId",
+  component: function ResumeRoute() {
+    const { jobId } = resumeRoute.useParams();
+    return <ResumePage key={jobId} jobId={jobId} />;
+  },
 });
 const applicationsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -83,6 +92,7 @@ const diagnosticsRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   overviewRoute,
   jobsRoute,
+  resumeRoute,
   applicationsRoute,
   resumesRoute,
   calendarRoute,

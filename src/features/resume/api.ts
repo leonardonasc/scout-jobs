@@ -1,0 +1,120 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type ResumeLink = { label: string; url: string };
+
+export type ResumeExperience = {
+  experienceId: number | null;
+  role: string;
+  company: string;
+  location: string | null;
+  period: string;
+  highlights: string[];
+};
+
+export type ResumeProject = {
+  projectId: number | null;
+  name: string;
+  url: string | null;
+  description: string;
+  stacks: string[];
+};
+
+export type ResumeDocument = {
+  language: "pt" | "en";
+  name: string;
+  title: string;
+  contact: string[];
+  links: ResumeLink[];
+  summary: string;
+  skills: string[];
+  experiences: ResumeExperience[];
+  projects: ResumeProject[];
+  educations: string[];
+  certifications: string[];
+  languages: string[];
+  fontSize: number;
+};
+
+export type ResumeDraft = {
+  document: ResumeDocument;
+  missingRequirements: string[];
+  pageCount: number;
+  trimmed: string[];
+  pages: string[];
+  generator: string;
+  aiNotice: string | null;
+};
+
+export type ResumePreview = { pageCount: number; pages: string[] };
+
+export type ResumeVersion = {
+  id: number;
+  versionNo: number;
+  generator: string;
+  language: string;
+  pageCount: number;
+  profileRevision: number;
+  createdAt: number;
+  exports: number;
+};
+
+export type SavedResumeVersion = {
+  versionNo: number;
+  document: ResumeDocument;
+  pages: string[];
+};
+
+export type ResumeAiStatus = { available: boolean; models: string[] };
+
+export function getResumeAiStatus(): Promise<ResumeAiStatus> {
+  return invoke<ResumeAiStatus>("resume_ai_status");
+}
+
+export function generateResume(
+  jobId: string,
+  language: "pt" | "en" | null,
+  model: string | null,
+): Promise<ResumeDraft> {
+  return invoke<ResumeDraft>("generate_resume", {
+    request: { jobId, language, model },
+  });
+}
+
+export function previewResume(
+  document: ResumeDocument,
+): Promise<ResumePreview> {
+  return invoke<ResumePreview>("preview_resume", { document });
+}
+
+export function saveResumeVersion(
+  jobId: string,
+  document: ResumeDocument,
+  generator: string,
+): Promise<ResumeVersion> {
+  return invoke<ResumeVersion>("save_resume_version", {
+    jobId,
+    document,
+    generator,
+  });
+}
+
+export function listResumeVersions(jobId: string): Promise<ResumeVersion[]> {
+  return invoke<ResumeVersion[]>("list_resume_versions", { jobId });
+}
+
+export function getResumeVersion(
+  jobId: string,
+  versionId: number,
+): Promise<SavedResumeVersion> {
+  return invoke<SavedResumeVersion>("get_resume_version", {
+    jobId,
+    versionId,
+  });
+}
+
+export function exportResumePdf(
+  jobId: string,
+  versionId: number,
+): Promise<string | null> {
+  return invoke<string | null>("export_resume_pdf", { jobId, versionId });
+}
