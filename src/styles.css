@@ -2382,3 +2382,19 @@ h1 {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.settings-toggle {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.settings-toggle-input {
+  margin-top: 3px;
+}
+
+.settings-toggle-note {
+  display: block;
+  color: var(--muted);
+}

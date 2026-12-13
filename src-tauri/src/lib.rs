@@ -1,4 +1,5 @@
 mod app_state;
+mod autostart;
 mod bootstrap;
 mod collection_commands;
 pub mod collectors;
@@ -19,6 +20,11 @@ pub fn run() -> Result<(), tauri::Error> {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![autostart::MINIMIZED_ARG]),
+        ))
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_main_window(app);
         }))
@@ -29,6 +35,11 @@ pub fn run() -> Result<(), tauri::Error> {
             app.manage(state);
             app.manage(scheduler::Scheduler::default());
             tray::build(app.handle())?;
+            if autostart::started_minimized() {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
             scheduler::start(app.handle().clone());
             Ok(())
         })
@@ -90,7 +101,11 @@ pub fn run() -> Result<(), tauri::Error> {
             scheduler::get_scheduler_status,
             scheduler::pause_collections,
             scheduler::resume_collections,
-            scheduler::collect_all_now
+            scheduler::collect_all_now,
+            scheduler::get_notifications_enabled,
+            scheduler::set_notifications,
+            autostart::get_autostart,
+            autostart::set_autostart
         ])
         .run(tauri::generate_context!())
 }

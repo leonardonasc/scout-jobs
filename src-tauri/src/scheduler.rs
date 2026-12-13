@@ -23,6 +23,9 @@ const SWEEP: Duration = Duration::from_secs(30);
 /// Sem rede: nova tentativa em 5 min, dobrando até 1 h.
 const OFFLINE_RETRY_MS: i64 = 5 * 60 * 1000;
 const PAUSE_KEY: &str = "scheduler_paused_until";
+const NOTIFY_KEY: &str = "notify_new_jobs";
+/// Nota mínima para "alta compatibilidade" na notificação.
+const HIGH_SCORE: i64 = 70;
 /// Pausa sem prazo.
 pub const PAUSED_FOREVER: i64 = i64::MAX;
 
@@ -157,6 +160,70 @@ pub async fn set_paused_until(pool: &SqlitePool, until: Option<i64>) -> Result<(
         }
     }
     Ok(())
+}
+
+/// Notificar vagas novas das coletas automáticas (ligado por padrão).
+pub async fn notifications_enabled(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
+    let value: Option<String> = sqlx::query_scalar("SELECT value FROM app_metadata WHERE key = ?")
+        .bind(NOTIFY_KEY)
+        .fetch_optional(pool)
+        .await?;
+    Ok(value.as_deref() != Some("0"))
+}
+
+pub async fn set_notifications_enabled(
+    pool: &SqlitePool,
+    enabled: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO app_metadata (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(NOTIFY_KEY)
+    .bind(if enabled { "1" } else { "0" })
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Vagas vistas pela primeira vez desde `since`: total e com nota alta.
+pub async fn new_jobs_since(pool: &SqlitePool, since: i64) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN m.score >= ? THEN 1 ELSE 0 END), 0)
+         FROM jobs j LEFT JOIN job_matches m ON m.job_id = j.id
+         WHERE j.first_seen_at >= ?",
+    )
+    .bind(HIGH_SCORE)
+    .bind(since)
+    .fetch_one(pool)
+    .await
+}
+
+/// Texto da notificação, ou `None` quando não há vaga nova.
+pub fn notification_text(new: i64, high: i64) -> Option<String> {
+    if new <= 0 {
+        return None;
+    }
+    let jobs = if new == 1 {
+        "1 vaga nova".to_string()
+    } else {
+        format!("{new} vagas novas")
+    };
+    Some(match high {
+        0 => jobs,
+        1 => format!("{jobs}, 1 com alta compatibilidade"),
+        _ => format!("{jobs}, {high} com alta compatibilidade"),
+    })
+}
+
+fn notify_new_jobs(app: &AppHandle, text: String) {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app
+        .notification()
+        .builder()
+        .title("Scout")
+        .body(text)
+        .show();
 }
 
 /// Espera entre coletas da fonte: o intervalo dela (padrão 1 h), dobrando a
@@ -322,6 +389,14 @@ async fn cycle(app: &AppHandle, trigger: &'static str) {
     });
     if changed {
         let _ = app.emit("jobs:changed", serde_json::json!({ "trigger": trigger }));
+        // Só a contagem vai na notificação: nada da vaga nem do perfil.
+        if notifications_enabled(pool).await.unwrap_or(false) {
+            if let Ok((new, high)) = new_jobs_since(pool, now).await {
+                if let Some(text) = notification_text(new, high) {
+                    notify_new_jobs(app, text);
+                }
+            }
+        }
     }
     emit(app, &scheduler);
 }
@@ -389,6 +464,24 @@ pub async fn resume(
     scheduler.set_paused(None);
     emit(app, scheduler);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_notifications_enabled(state: State<'_, AppState>) -> Result<bool, IpcError> {
+    notifications_enabled(&state.database)
+        .await
+        .map_err(|_| IpcError::database())
+}
+
+#[tauri::command]
+pub async fn set_notifications(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<bool, IpcError> {
+    set_notifications_enabled(&state.database, enabled)
+        .await
+        .map_err(|_| IpcError::database())?;
+    Ok(enabled)
 }
 
 /// Coleta já todas as fontes ativas (respeita as pausas pedidas pelas fontes).
@@ -484,6 +577,35 @@ mod tests {
             ["Fonte 1", "Fonte 2", "Fonte 4", "Fonte 3"],
             "force never skips a source's own pause"
         );
+    }
+
+    #[test]
+    fn notification_counts_without_job_details() {
+        assert_eq!(notification_text(0, 0), None);
+        assert_eq!(notification_text(1, 0).as_deref(), Some("1 vaga nova"));
+        assert_eq!(
+            notification_text(5, 1).as_deref(),
+            Some("5 vagas novas, 1 com alta compatibilidade")
+        );
+        assert_eq!(
+            notification_text(5, 2).as_deref(),
+            Some("5 vagas novas, 2 com alta compatibilidade")
+        );
+    }
+
+    #[tokio::test]
+    async fn counts_new_jobs_and_high_matches_since_the_round() {
+        let (_root, pool) = database().await;
+        assert!(notifications_enabled(&pool).await.unwrap(), "on by default");
+        set_notifications_enabled(&pool, false).await.unwrap();
+        assert!(!notifications_enabled(&pool).await.unwrap());
+        for (id, seen) in [(1, 5), (2, 50), (3, 60)] {
+            sqlx::query("INSERT INTO jobs (id, title, first_seen_at, last_seen_at, content_hash, created_at, updated_at) VALUES (?, 'Dev', ?, ?, ?, 1, 1)")
+                .bind(id).bind(seen).bind(seen).bind(format!("h{id}")).execute(&pool).await.unwrap();
+        }
+        sqlx::query("INSERT INTO job_matches (job_id, match_key, score, coverage, eligibility, incomplete, classification, result_json, computed_at) VALUES (2, 'k', 85, 1, 'eligible', 0, 'high', '{}', 1), (3, 'k', 40, 1, 'eligible', 0, 'low', '{}', 1)")
+            .execute(&pool).await.unwrap();
+        assert_eq!(new_jobs_since(&pool, 10).await.unwrap(), (2, 1));
     }
 
     #[tokio::test]

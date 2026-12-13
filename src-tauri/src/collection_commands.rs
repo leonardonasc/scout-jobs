@@ -1035,6 +1035,14 @@ impl IpcError {
         self.code
     }
 
+    pub(crate) fn system(message: &'static str) -> Self {
+        Self {
+            code: "system_error",
+            message,
+            retryable: true,
+        }
+    }
+
     pub(crate) fn invalid(message: &'static str) -> Self {
         Self {
             code: "invalid_input",

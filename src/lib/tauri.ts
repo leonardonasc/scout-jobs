@@ -382,3 +382,19 @@ export function resumeCollections(): Promise<SchedulerStatus> {
 export function collectAllNow(): Promise<void> {
   return invoke<void>("collect_all_now");
 }
+
+export function getAutostart(): Promise<boolean> {
+  return invoke<boolean>("get_autostart");
+}
+
+export function setAutostart(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_autostart", { enabled });
+}
+
+export function getNotificationsEnabled(): Promise<boolean> {
+  return invoke<boolean>("get_notifications_enabled");
+}
+
+export function setNotifications(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_notifications", { enabled });
+}
