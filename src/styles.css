@@ -2207,3 +2207,42 @@ h1 {
     position: static;
   }
 }
+
+/* Importação manual de vaga */
+.manual-import {
+  display: flex;
+  max-width: 980px;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 22px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.manual-input {
+  height: 31px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12.5px;
+}
+.manual-url {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.manual-url > .resume-field {
+  flex: 1;
+}
+.manual-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+.manual-import .resume-note p {
+  margin: 0 0 4px;
+}

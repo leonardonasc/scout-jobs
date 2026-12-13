@@ -11,11 +11,13 @@ import {
   BriefcaseBusiness,
   ExternalLink,
   FileText,
+  Plus,
   Search,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getIpcErrorMessage, getJob, listJobs, openJobUrl } from "@/lib/tauri";
+import { ManualImport } from "./ManualImport";
 import { MatchExplanation } from "./MatchExplanation";
 import {
   classificationLabel,
@@ -52,6 +54,7 @@ export function JobsPage() {
     }
   };
   const [selectedJob, setSelectedJob] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const [listenerError, setListenerError] = useState(false);
   const jobs = useInfiniteQuery({
     queryKey: [
@@ -120,7 +123,17 @@ export function JobsPage() {
             descoberta, com a compatibilidade calculada a partir do seu perfil.
           </p>
         </div>
+        {!importing && (
+          <Button
+            className="secondary-button"
+            type="button"
+            onClick={() => setImporting(true)}
+          >
+            <Plus size={14} /> Importar vaga
+          </Button>
+        )}
       </div>
+      {importing && <ManualImport onClose={() => setImporting(false)} />}
       {listenerError && (
         <p className="query-error" role="status">
           Atualizações automáticas indisponíveis; atualize a lista manualmente.

@@ -424,8 +424,9 @@ pub async fn get_job(state: State<'_, AppState>, public_id: String) -> Result<Jo
         "SELECT j.id, j.public_id, c.name, j.title, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.last_seen_at, j.published_at FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.public_id = ?",
     ).bind(&public_id).fetch_optional(&state.database).await.map_err(|_| IpcError::database())?.ok_or_else(IpcError::not_found)?;
     let origins = sqlx::query_as::<_, (String, String, i64, i64)>(
-        "SELECT s.name, e.original_url, e.first_seen_at, e.last_seen_at FROM job_source_entries e JOIN job_sources s ON s.id = e.source_id WHERE e.job_id = ? ORDER BY e.first_seen_at",
-    ).bind(row.0).fetch_all(&state.database).await.map_err(|_| IpcError::database())?;
+        "SELECT s.name, e.original_url, e.first_seen_at, e.last_seen_at FROM job_source_entries e JOIN job_sources s ON s.id = e.source_id WHERE e.job_id = ?
+         UNION ALL SELECT 'Importada manualmente', COALESCE(m.url, ''), m.imported_at, m.imported_at FROM manual_job_entries m WHERE m.job_id = ? ORDER BY 3",
+    ).bind(row.0).bind(row.0).fetch_all(&state.database).await.map_err(|_| IpcError::database())?;
     Ok(JobDetail {
         public_id: row.1,
         company: row.2,
@@ -458,7 +459,8 @@ pub async fn open_job_url(
     public_id: String,
 ) -> Result<(), IpcError> {
     let value: Option<String> = sqlx::query_scalar(
-        "SELECT e.original_url FROM jobs j JOIN job_source_entries e ON e.job_id = j.id WHERE j.public_id = ? ORDER BY e.id LIMIT 1",
+        "SELECT url FROM (SELECT e.original_url AS url, 0 AS rank, e.id AS ord FROM jobs j JOIN job_source_entries e ON e.job_id = j.id WHERE j.public_id = ?1
+         UNION ALL SELECT m.url, 1, 0 FROM jobs j JOIN manual_job_entries m ON m.job_id = j.id WHERE j.public_id = ?1 AND m.url IS NOT NULL) ORDER BY rank, ord LIMIT 1",
     )
     .bind(public_id)
     .fetch_optional(&state.database)

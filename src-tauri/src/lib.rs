@@ -5,6 +5,7 @@ pub mod collectors;
 mod commands;
 mod data_transfer;
 pub mod http_client;
+mod manual_import;
 mod matching;
 mod pipeline;
 mod profile;
@@ -34,6 +35,9 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::list_jobs,
             commands::get_job_match,
             commands::study_radar,
+            manual_import::preview_manual_job,
+            manual_import::read_manual_job_url,
+            manual_import::save_manual_job,
             resume::commands::resume_ai_status,
             resume::commands::generate_resume,
             resume::commands::preview_resume,
