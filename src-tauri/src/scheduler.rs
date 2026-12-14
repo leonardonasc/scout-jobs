@@ -42,6 +42,11 @@ pub struct SchedulerStatus {
     /// Última rodada falhou por falta de rede em todas as fontes.
     pub offline: bool,
     pub active_sources: i64,
+    /// Rodada em curso: fontes já tentadas e total previsto.
+    pub cycle_done: i64,
+    pub cycle_total: i64,
+    /// Vagas vistas pela primeira vez na última rodada concluída.
+    pub last_cycle_new: i64,
 }
 
 #[derive(Default)]
@@ -373,13 +378,25 @@ async fn cycle(app: &AppHandle, trigger: &'static str) {
     }
     let force = explicit || retry;
     let now = now_millis();
-    let due = match due_sources(pool, now, force).await {
-        Ok(due) => due,
-        Err(_) => return,
-    };
+    let due = due_sources(pool, now, force).await.unwrap_or_default();
     if due.is_empty() {
+        // Pedido explícito sem fonte para coletar agora (todas em espera):
+        // a rodada conta como concluída, sem vagas novas.
+        if explicit {
+            scheduler.with(|inner| {
+                inner.status.last_cycle_at = Some(now);
+                inner.status.last_cycle_new = 0;
+                inner.status.cycle_done = 0;
+                inner.status.cycle_total = 0;
+            });
+            emit(app, &scheduler);
+        }
         return;
     }
+    scheduler.with(|inner| {
+        inner.status.cycle_done = 0;
+        inner.status.cycle_total = due.len() as i64;
+    });
     let mut attempted = 0;
     let mut network_failures = 0;
     let mut changed = false;
@@ -402,10 +419,17 @@ async fn cycle(app: &AppHandle, trigger: &'static str) {
                 _ => attempted += 1,
             },
         }
+        scheduler.with(|inner| inner.status.cycle_done += 1);
     }
+    let (new, high) = if changed {
+        new_jobs_since(pool, now).await.unwrap_or((0, 0))
+    } else {
+        (0, 0)
+    };
     scheduler.with(|inner| {
         inner.status.running_source = None;
         inner.status.last_cycle_at = Some(now);
+        inner.status.last_cycle_new = new;
         if attempted == 0 {
             return;
         }
@@ -417,10 +441,8 @@ async fn cycle(app: &AppHandle, trigger: &'static str) {
         let _ = app.emit("jobs:changed", serde_json::json!({ "trigger": trigger }));
         // Só a contagem vai na notificação: nada da vaga nem do perfil.
         if notifications_enabled(pool).await.unwrap_or(false) {
-            if let Ok((new, high)) = new_jobs_since(pool, now).await {
-                if let Some(text) = notification_text(new, high) {
-                    notify_new_jobs(app, text);
-                }
+            if let Some(text) = notification_text(new, high) {
+                notify_new_jobs(app, text);
             }
         }
     }

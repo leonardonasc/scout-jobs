@@ -362,6 +362,11 @@ export type SchedulerStatus = {
   nextCheckAt: number | null;
   offline: boolean;
   activeSources: number;
+  /** Rodada em curso: fontes já tentadas e total previsto. */
+  cycleDone: number;
+  cycleTotal: number;
+  /** Vagas novas na última rodada concluída. */
+  lastCycleNew: number;
 };
 
 export function getSchedulerStatus(): Promise<SchedulerStatus> {

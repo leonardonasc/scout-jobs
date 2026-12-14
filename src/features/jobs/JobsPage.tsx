@@ -34,6 +34,7 @@ import {
   readMinScore,
   scoreTone,
 } from "./matchModel";
+import { RefreshJobsButton } from "./RefreshJobsButton";
 import { SeniorityCheckboxes } from "./SeniorityCheckboxes";
 import { SENIORITY_OPTIONS } from "./seniorities";
 
@@ -152,15 +153,18 @@ export function JobsPage() {
             descoberta, com a compatibilidade calculada a partir do seu perfil.
           </p>
         </div>
-        {!importing && (
-          <Button
-            className="secondary-button"
-            type="button"
-            onClick={() => setImporting(true)}
-          >
-            <Plus size={14} /> Importar vaga
-          </Button>
-        )}
+        <div className="jobs-header-actions">
+          <RefreshJobsButton />
+          {!importing && (
+            <Button
+              className="secondary-button"
+              type="button"
+              onClick={() => setImporting(true)}
+            >
+              <Plus size={14} /> Importar vaga
+            </Button>
+          )}
+        </div>
       </div>
       {importing && <ManualImport onClose={() => setImporting(false)} />}
       {listenerError && (
