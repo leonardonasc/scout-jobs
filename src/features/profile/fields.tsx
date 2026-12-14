@@ -1,4 +1,10 @@
-import { AlertCircle, ArrowDown, ArrowUp, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  Trash2,
+} from "lucide-react";
 import {
   createContext,
   type FormEvent,
@@ -193,6 +199,8 @@ export function ItemFrame({
   onMove,
   onRemove,
   children,
+  open,
+  onToggle,
 }: {
   title: string;
   subtitle?: string;
@@ -201,18 +209,47 @@ export function ItemFrame({
   onMove: (delta: number) => void;
   onRemove: () => void;
   children: ReactNode;
+  /** Recolhível: sem `open`, o item fica sempre aberto. */
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
 }) {
   const position = `${index + 1}`;
+  const collapsible = open !== undefined && onToggle !== undefined;
+  const bodyId = useId();
+  const heading = (
+    <>
+      <strong>{subtitle?.trim() ? subtitle : title}</strong>
+      {subtitle?.trim() && <span className="profile-item-sub">{title}</span>}
+    </>
+  );
   return (
-    <fieldset className="profile-item">
+    <fieldset
+      className="profile-item"
+      data-collapsed={collapsible && !open ? "" : undefined}
+      // Campo inválido num item recolhido: abre para a pessoa ver.
+      onInvalidCapture={collapsible && !open ? () => onToggle(true) : undefined}
+    >
       <legend className="sr-only">
         {title} {position}
       </legend>
       <div className="profile-item-header">
-        <div>
-          <strong>{title}</strong>
-          {subtitle && <span>{subtitle}</span>}
-        </div>
+        {collapsible ? (
+          <button
+            type="button"
+            className="profile-item-toggle"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => onToggle(!open)}
+          >
+            <ChevronRight size={14} aria-hidden="true" />
+            <div className="profile-item-toggle-text">{heading}</div>
+          </button>
+        ) : (
+          <div>
+            <strong>{title}</strong>
+            {subtitle && <span>{subtitle}</span>}
+          </div>
+        )}
         <div className="profile-item-actions">
           <button
             type="button"
@@ -245,7 +282,13 @@ export function ItemFrame({
           </button>
         </div>
       </div>
-      <div className="profile-grid">{children}</div>
+      <div
+        className="profile-grid"
+        id={bodyId}
+        hidden={collapsible && !open ? true : undefined}
+      >
+        {children}
+      </div>
     </fieldset>
   );
 }

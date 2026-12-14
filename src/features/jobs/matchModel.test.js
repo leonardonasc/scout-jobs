@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  activeFilters,
   classificationLabel,
   coverageText,
   DEFAULT_MIN_SCORE,
@@ -10,7 +11,9 @@ import {
   outsideBrazilText,
   readMinScore,
   readSort,
+  readView,
   scoreTone,
+  workplaceLabel,
 } from "./matchModel.ts";
 
 const storage = (value) => ({ getItem: () => value });
@@ -110,5 +113,49 @@ describe("análise incompleta", () => {
       profile: [],
     });
     expect(incompleteReasons([], [])).toEqual({ job: [], profile: [] });
+  });
+});
+
+describe("tela de vagas", () => {
+  test("filtros ativos viram chips", () => {
+    const chips = activeFilters({
+      search: " react ",
+      seniorities: ["junior", "mid"],
+      seniorityLabels: { junior: "Júnior", mid: "Pleno" },
+      workplace: "remote",
+      location: "",
+      minScore: 70,
+    });
+    expect(chips.map((chip) => chip.label)).toEqual([
+      "“react”",
+      "Júnior",
+      "Pleno",
+      "Remoto",
+      "Mínimo 70%",
+    ]);
+    expect(chips[1]).toEqual({
+      key: "seniority",
+      value: "junior",
+      label: "Júnior",
+    });
+    expect(
+      activeFilters({
+        search: "",
+        seniorities: [],
+        seniorityLabels: {},
+        workplace: "",
+        location: " ",
+        minScore: 0,
+      }),
+    ).toEqual([]);
+  });
+
+  test("modalidade e visualização", () => {
+    expect(workplaceLabel("hybrid")).toBe("Híbrido");
+    expect(workplaceLabel("unknown")).toBeNull();
+    expect(workplaceLabel(null)).toBeNull();
+    expect(readView(storage("grid"))).toBe("grid");
+    expect(readView(storage("outra"))).toBe("list");
+    expect(readView(null)).toBe("list");
   });
 });

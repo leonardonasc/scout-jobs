@@ -25,6 +25,8 @@ pub const SKILL_CATEGORIES: &[&str] = &[
 ];
 
 pub const MAX_DIRECTIONS: usize = 10;
+/// Nome do direcionamento único que guarda a lista de cargos-alvo.
+pub const TARGET_ROLES_NAME: &str = "Cargos-alvo";
 pub const MAX_EXPERIENCES: usize = 50;
 pub const MAX_PROJECTS: usize = 50;
 pub const MAX_EDUCATIONS: usize = 30;
@@ -746,7 +748,8 @@ fn validate_direction(item: CareerDirection, field: &str) -> Result<CareerDirect
     if !(1..=5).contains(&priority) {
         return fail(format!("{field}.priority"), "Use prioridade de 1 a 5.");
     }
-    let roles = text_list(item.roles, 15, SHORT, &format!("{field}.roles"))?;
+    // Lista única de cargos-alvo (antes um por direcionamento).
+    let roles = text_list(item.roles, 60, SHORT, &format!("{field}.roles"))?;
     if roles.is_empty() {
         return fail(format!("{field}.roles"), "Informe ao menos um cargo-alvo.");
     }

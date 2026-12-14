@@ -342,3 +342,27 @@ fn single_direction_has_no_best_label() {
     assert_eq!(result.directions.len(), 1);
     assert_eq!(result.best_direction, None);
 }
+
+#[test]
+fn best_target_role_is_shown_as_written() {
+    let mut document = profile();
+    document.directions = vec![CareerDirection {
+        name: crate::profile::domain::TARGET_ROLES_NAME.into(),
+        roles: vec!["Frontend".into(), "Desenvolvedor Full Stack".into()],
+        ..CareerDirection::default()
+    }];
+    let facts = ProfileFacts::from_document(&document, TODAY);
+    let result = evaluate(&facts, &job(DESCRIPTION), &Weights::default());
+    assert_eq!(
+        result.best_role.as_deref(),
+        Some("Desenvolvedor Full Stack")
+    );
+    // A lista única não vira um "direcionamento" com nota própria.
+    assert!(result.best_direction.is_none());
+    let role = result
+        .criteria
+        .iter()
+        .find(|c| c.key == "role")
+        .expect("role");
+    assert!(role.detail.contains("\"Desenvolvedor Full Stack\""));
+}

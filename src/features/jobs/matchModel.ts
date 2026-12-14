@@ -138,3 +138,72 @@ export function incompleteReasons(
   }
   return { job, profile };
 }
+
+export function workplaceLabel(value: string | null): string | null {
+  switch (value) {
+    case "remote":
+      return "Remoto";
+    case "hybrid":
+      return "Híbrido";
+    case "onsite":
+      return "Presencial";
+    case null:
+    case "":
+    case "unknown":
+      return null;
+    default:
+      return value;
+  }
+}
+
+export type ActiveFilter = {
+  key: "search" | "seniority" | "workplace" | "location" | "minScore";
+  value?: string;
+  label: string;
+};
+
+/** Filtros ativos como chips removíveis (Somente Brasil fica no interruptor). */
+export function activeFilters(input: {
+  search: string;
+  seniorities: string[];
+  seniorityLabels: Record<string, string>;
+  workplace: string;
+  location: string;
+  minScore: number;
+}): ActiveFilter[] {
+  const result: ActiveFilter[] = [];
+  if (input.search.trim()) {
+    result.push({ key: "search", label: `“${input.search.trim()}”` });
+  }
+  for (const value of input.seniorities) {
+    result.push({
+      key: "seniority",
+      value,
+      label: input.seniorityLabels[value] ?? value,
+    });
+  }
+  if (input.workplace) {
+    result.push({
+      key: "workplace",
+      label: workplaceLabel(input.workplace) ?? "Modalidade não informada",
+    });
+  }
+  if (input.location.trim()) {
+    result.push({ key: "location", label: input.location.trim() });
+  }
+  if (input.minScore > 0) {
+    result.push({ key: "minScore", label: `Mínimo ${input.minScore}%` });
+  }
+  return result;
+}
+
+export type JobView = "list" | "grid";
+export const VIEW_STORAGE_KEY = "scout.jobs.view";
+
+export function readView(storage: Pick<Storage, "getItem"> | null): JobView {
+  try {
+    return storage?.getItem(VIEW_STORAGE_KEY) === "grid" ? "grid" : "list";
+  } catch {
+    return "list";
+  }
+}
