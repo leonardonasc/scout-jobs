@@ -20,7 +20,7 @@ use extract::{Tier, LANGUAGE_LEVELS};
 use text::{contains_term, fold, role_tokens};
 
 /// Muda quando a regra de pontuação muda: invalida o cache.
-pub const ALGORITHM_VERSION: u32 = 3;
+pub const ALGORITHM_VERSION: u32 = 4;
 /// Abaixo desta cobertura o resultado é marcado "análise incompleta".
 pub const MIN_COVERAGE: u8 = 50;
 
@@ -135,6 +135,8 @@ pub struct MatchResult {
     pub directions: Vec<DirectionScore>,
     /// Direcionamento com a maior nota, quando há mais de um.
     pub best_direction: Option<String>,
+    /// Cargo-alvo (como a pessoa escreveu) que mais combina com o título.
+    pub best_role: Option<String>,
     pub algorithm_version: u32,
     pub dictionary_version: u32,
 }
@@ -173,6 +175,8 @@ pub struct ProfileFacts {
     languages: Vec<(String, usize)>,
     exclusions: Vec<String>,
     directions: Vec<DirectionFacts>,
+    /// Cargo-alvo normalizado -> como a pessoa escreveu (para a tela).
+    role_labels: Vec<(String, String)>,
 }
 
 impl ProfileFacts {
@@ -231,8 +235,17 @@ impl ProfileFacts {
             .filter_map(|value| SENIORITIES.iter().position(|item| item == value))
             .collect();
         for direction in &document.directions {
+            for role in &direction.roles {
+                let key = fold(role);
+                if !facts.role_labels.iter().any(|(known, _)| *known == key) {
+                    facts.role_labels.push((key, role.trim().to_string()));
+                }
+            }
             let mut roles: Vec<String> = direction.roles.iter().map(|role| fold(role)).collect();
-            roles.push(fold(&direction.name));
+            // A lista única de cargos-alvo (migration 0016) não é um cargo.
+            if fold(&direction.name) != fold(crate::profile::domain::TARGET_ROLES_NAME) {
+                roles.push(fold(&direction.name));
+            }
             roles.retain(|role| !role_tokens(role).is_empty());
             roles.sort();
             roles.dedup();
@@ -570,16 +583,17 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
     ));
 
     // Cargo: título da vaga contra cargos-alvo dos direcionamentos.
+    let mut best_role: Option<String> = None;
     let (role_score, role_detail) = if facts.roles.is_empty() {
         gaps.push("Você não informou cargos-alvo".to_string());
         (
             None,
-            "Cadastre direcionamentos com cargos-alvo.".to_string(),
+            "Cadastre seus cargos-alvo em Meu contexto.".to_string(),
         )
     } else {
         let title_tokens: BTreeSet<String> = role_tokens(&job.title).into_iter().collect();
         let mut best = 0;
-        let mut best_role = String::new();
+        let mut best_role_key = String::new();
         for role in &facts.roles {
             let tokens = role_tokens(role);
             let shared = tokens
@@ -595,12 +609,22 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
             };
             if score > best {
                 best = score;
-                best_role = role.clone();
+                best_role_key = role.clone();
             }
         }
+        // O nome como a pessoa escreveu (o cargo normalizado é minúsculo).
+        let label = facts
+            .role_labels
+            .iter()
+            .find(|(key, _)| *key == best_role_key)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| best_role_key.clone());
+        if best > 0 {
+            best_role = Some(label.clone());
+        }
         let detail = match best {
-            100 => format!("Título compatível com o cargo-alvo \"{best_role}\"."),
-            60 => format!("Título parcialmente compatível com \"{best_role}\"."),
+            100 => format!("Título compatível com o cargo-alvo \"{label}\"."),
+            60 => format!("Título parcialmente compatível com \"{label}\"."),
             _ => "Título diferente dos seus cargos-alvo.".to_string(),
         };
         (Some(best), detail)
@@ -783,6 +807,7 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
         requirements: results,
         directions: Vec::new(),
         best_direction: None,
+        best_role,
         algorithm_version: ALGORITHM_VERSION,
         dictionary_version: dictionary::DICTIONARY_VERSION,
     }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   addDetectedStacks,
+  addTargetRoles,
   describeField,
   evidenceToForm,
   experienceToForm,
@@ -22,11 +23,15 @@ import {
   preferencesToForm,
   rebaseDraft,
   removeAt,
+  roleSuggestions,
   sameDraft,
   splitComma,
   splitLines,
   splitMonthYear,
   stackKey,
+  TARGET_ROLES_NAME,
+  targetRolesFromDirections,
+  targetRolesToDirections,
 } from "./model.ts";
 
 describe("profile text helpers", () => {
@@ -295,5 +300,77 @@ describe("datas de cursos: mês e ano ou só o ano", () => {
     expect(joinMonthYear("2023", "03")).toBe("2023-03");
     expect(joinMonthYear("", "03")).toBe("");
     expect(joinMonthYear("23", "03")).toBe("");
+  });
+});
+
+describe("cargos-alvo em lista única", () => {
+  const direction = (name, roles, extra = {}) => ({
+    id: null,
+    name,
+    objective: null,
+    priority: 3,
+    roles,
+    focusSkills: [],
+    ...extra,
+  });
+
+  test("junta cargos e nomes dos direcionamentos antigos sem repetir", () => {
+    const form = targetRolesFromDirections([
+      direction("Full Stack", ["Desenvolvedor Full Stack", "full stack"], {
+        id: 4,
+        focusSkills: ["React"],
+      }),
+      direction("Backend", ["Desenvolvedor Backend"], { objective: "APIs" }),
+    ]);
+    expect(form.id).toBe(4);
+    expect(form.roles).toEqual([
+      "Desenvolvedor Full Stack",
+      "full stack",
+      "Desenvolvedor Backend",
+      "Backend",
+    ]);
+    expect(form.focusSkills).toEqual(["React"]);
+    expect(form.objective).toBe("APIs");
+  });
+
+  test("a lista única não vira um cargo", () => {
+    const form = targetRolesFromDirections([
+      direction(TARGET_ROLES_NAME, ["Frontend"], { id: 1 }),
+    ]);
+    expect(form.roles).toEqual(["Frontend"]);
+    expect(targetRolesToDirections(form)).toEqual([
+      {
+        id: 1,
+        name: TARGET_ROLES_NAME,
+        objective: null,
+        priority: 1,
+        roles: ["Frontend"],
+        focusSkills: [],
+      },
+    ]);
+    expect(targetRolesToDirections({ ...form, roles: [] })).toEqual([]);
+  });
+
+  test("adiciona vários por vírgula e avisa os repetidos", () => {
+    const result = addTargetRoles(
+      ["Frontend"],
+      "frontend, Backend ,  Dev  Júnior",
+    );
+    expect(result.roles).toEqual(["Frontend", "Backend", "Dev Júnior"]);
+    expect(result.repeated).toEqual(["frontend"]);
+    expect(addTargetRoles([], "x".repeat(121)).tooLong).toBe(true);
+  });
+
+  test("sugestões usam o título e os cargos das experiências", () => {
+    const suggestions = roleSuggestions(
+      {
+        basics: { headline: "Desenvolvedor Frontend" },
+        experiences: [{ role: "Dev React" }],
+      },
+      ["desenvolvedor frontend"],
+    );
+    expect(suggestions[0]).toBe("Dev React");
+    expect(suggestions).not.toContain("Desenvolvedor Frontend");
+    expect(suggestions.length).toBeLessThanOrEqual(8);
   });
 });

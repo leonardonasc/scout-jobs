@@ -392,3 +392,22 @@ Pedido da pessoa testando o app instalado.
 - **Mensagens:**
   - Backup mais novo informa a versão dos dados do arquivo e a do app.
   - Migration alterada informa qual etapa difere.
+
+## Cargos-alvo, tela de Vagas e projetos compactos (14/12/2026)
+
+Pedido do usuário: "Direcionamentos e cargos-alvo tá muito confuso", tela de Vagas melhor e projetos ocupando menos espaço.
+
+- **Cargos-alvo em lista única.** A tela de direcionamentos (nome, prioridade, cargos, competências em foco e objetivo) virou um quadro como o de Competências: Enter ou Adicionar, vários por vírgula, sem repetir, chips removíveis e sugestões (título do perfil, cargos das experiências e alguns comuns). Os dados antigos são juntados pela migration 0016, sem perder cargos (DATABASE.md). Objetivo e competências em foco ficam guardados, mas fora da tela. A busca de vagas continua lendo os cargos do direcionamento. Importar currículo ou GitHub não cria cargos sozinho: os cargos das experiências aceitas aparecem como sugestão.
+- **Matching v4.** O critério Cargo guarda o cargo-alvo que mais combina (`bestRole`). A nota "por direcionamento" saiu da tela (MATCHING.md).
+- **Vagas.** Uma barra só para pesquisa, ordenação e lista/grade, com os filtros compactos (Somente Brasil, senioridade, modalidade, mínimo de %, local) e os filtros ativos como chips removíveis. Cartão compacto com a nota em destaque, selos, fonte e data, e ações em ícones (abrir, currículo, candidatura). A visualização escolhida fica no armazenamento local. Favoritar e ocultar vagas não existem no backend e não foram criados aqui.
+- **Projetos e experiências.** Projetos viram cartões pequenos (nome, tipo, até 4 stacks, link curto, que não é clicável porque links externos só abrem pelo backend). Editar abre um diálogo modal nativo, e há busca a partir de 7 projetos. Experiências ficam recolhíveis (as novas abrem). Os campos continuam montados para a validação do formulário: um campo inválido abre o item ou o diálogo. O autosave global não mudou.
+
+## Dicas flutuantes em portal (14/12/2026)
+
+O usuário relatou que o painel de "Análise incompleta" ficava preso dentro do cartão e pediu que os botões só com ícone mostrassem o nome ao passar o mouse.
+
+- **Análise incompleta.** O painel ficava em `position: absolute` dentro do cartão e era cortado pelos vizinhos. Agora usa o Popover do Base UI, que já era dependência: fica num portal no `body`, numa camada acima de tudo (`.floating-layer`), vira para cima ou para o lado quando falta espaço e tem largura máxima com quebra de linha. Abre ao passar o mouse, ao clicar ou com Enter/Espaço. Esc fecha. Pelo teclado, o foco vai para o link "Completar em Meu contexto".
+- **Nome dos botões só com ícone.** Há um componente único, `IconTooltips`, montado uma vez no AppShell. Ele observa o documento e, em qualquer botão ou link sem texto visível, mostra o `aria-label` (ou o `title`, ou `data-tooltip`) numa dica em portal com posição fixa. A dica aparece depois de 350 ms ao passar o mouse e na hora no foco pelo teclado. Some com Esc, clique, rolagem ou redimensionamento. Enquanto a dica está visível, o `title` nativo sai do elemento, para não aparecerem duas dicas. Assim, todo botão só com ícone do app, inclusive os futuros, ganha a dica sem precisar de um envoltório em cada um.
+- **Teste de varredura.** Um teste percorre o código e falha se algum botão ou link só com ícone ficar sem `aria-label`.
+- **Barra lateral.** A barra lateral não tem modo recolhido. Os links de navegação já mostram o nome.
+

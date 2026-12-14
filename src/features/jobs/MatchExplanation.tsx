@@ -67,32 +67,10 @@ export function MatchExplanation({ publicId }: { publicId: string }) {
           </p>
         </div>
       )}
-      {result.directions.length > 1 && (
-        <div className="match-requirements">
-          <strong>Por direcionamento</strong>
-          <ul>
-            {result.directions.map((direction) => (
-              <li
-                key={direction.name}
-                data-status={
-                  direction.name === result.bestDirection ? "met" : undefined
-                }
-              >
-                <span>
-                  {direction.name}:{" "}
-                  {direction.score === null
-                    ? "sem nota"
-                    : `${direction.score}%`}
-                </span>
-                <small>
-                  {direction.focusHits.length > 0
-                    ? `Foco pedido: ${direction.focusHits.join(", ")}`
-                    : "Nenhuma competência de foco pedida"}
-                </small>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {result.bestRole && (
+        <p className="match-best-role">
+          Cargo-alvo que mais combina: <strong>{result.bestRole}</strong>
+        </p>
       )}
       <ul className="match-criteria">
         {result.criteria.map((criterion) => (
