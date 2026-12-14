@@ -79,6 +79,7 @@ pub struct ApplicationSummary {
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryItem {
+    pub id: i64,
     pub event_type: String,
     pub old_value: Option<String>,
     pub new_value: Option<String>,
@@ -365,7 +366,7 @@ pub async fn get(
             .fetch_one(pool)
             .await?;
     let history = sqlx::query_as(
-        "SELECT event_type, old_value, new_value, occurred_at FROM application_events WHERE application_id = ? ORDER BY occurred_at DESC, id DESC",
+        "SELECT id, event_type, old_value, new_value, occurred_at FROM application_events WHERE application_id = ? ORDER BY occurred_at DESC, id DESC",
     )
     .bind(id)
     .fetch_all(pool)

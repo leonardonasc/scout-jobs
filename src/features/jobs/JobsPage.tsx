@@ -35,6 +35,7 @@ import {
   scoreTone,
 } from "./matchModel";
 import { RefreshJobsButton } from "./RefreshJobsButton";
+import { RegisterApplication } from "./RegisterApplication";
 import { SeniorityCheckboxes } from "./SeniorityCheckboxes";
 import { SENIORITY_OPTIONS } from "./seniorities";
 
@@ -394,6 +395,7 @@ export function JobsPage() {
                     >
                       <FileText size={14} /> Otimizar currículo para esta vaga
                     </Link>
+                    <RegisterApplication jobId={job.publicId} />
                   </div>
                   {selectedJob === job.publicId && (
                     <section
