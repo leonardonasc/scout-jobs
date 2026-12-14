@@ -5,7 +5,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::app_state::AppState;
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug, thiserror::Error)]
 pub enum BootstrapError {
@@ -45,7 +45,7 @@ const DATA_DIRECTORIES: &[&str] = &[
     "recovery",
 ];
 
-const MANAGED_DATA_LIMIT: u64 = 5_000_000_000;
+pub(crate) const MANAGED_DATA_LIMIT: u64 = 5_000_000_000;
 const MIGRATION_RESERVE: u64 = 64 * 1024 * 1024;
 
 pub async fn initialize(app: &AppHandle) -> Result<AppState, BootstrapError> {
@@ -56,7 +56,7 @@ pub async fn initialize(app: &AppHandle) -> Result<AppState, BootstrapError> {
     initialize_at(&app_data_dir).await
 }
 
-async fn initialize_at(app_data_dir: &Path) -> Result<AppState, BootstrapError> {
+pub(crate) async fn initialize_at(app_data_dir: &Path) -> Result<AppState, BootstrapError> {
     initialize_at_with_available_space(app_data_dir, None).await
 }
 
@@ -65,6 +65,7 @@ async fn initialize_at_with_available_space(
     available_space_override: Option<u64>,
 ) -> Result<AppState, BootstrapError> {
     prepare_data_directories(app_data_dir)?;
+    crate::data_transfer::clean_stale_staging(app_data_dir);
     let database_path = app_data_dir.join("database").join("career.db");
     let existing_database = database_path.exists() && std::fs::metadata(&database_path)?.len() > 0;
 
@@ -95,6 +96,7 @@ async fn initialize_at_with_available_space(
         writer: tokio::sync::Mutex::new(()),
         collecting_sources: std::sync::Mutex::new(std::collections::HashSet::new()),
         public_boards_domain: tokio::sync::Semaphore::new(1),
+        pending_restore: std::sync::Mutex::new(None),
     })
 }
 
@@ -107,7 +109,9 @@ fn map_migration_error(error: sqlx::migrate::MigrateError) -> BootstrapError {
     }
 }
 
-async fn ensure_source_boards_unique(database: &sqlx::SqlitePool) -> Result<(), BootstrapError> {
+pub(crate) async fn ensure_source_boards_unique(
+    database: &sqlx::SqlitePool,
+) -> Result<(), BootstrapError> {
     let table_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_sources')",
     )
@@ -220,7 +224,7 @@ async fn backup_before_migration(
     snapshot_result
 }
 
-async fn validate_and_promote_snapshot(
+pub(crate) async fn validate_and_promote_snapshot(
     staging_path: &Path,
     backup_path: &Path,
 ) -> Result<(), BootstrapError> {
@@ -497,7 +501,7 @@ mod tests {
                 index_exists,
                 integrity.as_str()
             ),
-            ("3", 1, 1, true, "ok")
+            ("4", 1, 1, true, "ok")
         );
         let foreign_key_violations: i64 =
             sqlx::query_scalar("SELECT count(*) FROM pragma_foreign_key_check")
@@ -635,7 +639,7 @@ mod tests {
             .fetch_one(&pool)
             .await
             .expect("schema epoch");
-        assert_eq!(value, "3");
+        assert_eq!(value, "4");
     }
 
     #[tokio::test]
