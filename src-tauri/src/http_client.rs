@@ -12,6 +12,10 @@ pub const LEVER_API_HOST: &str = "api.lever.co";
 pub const LEVER_EU_API_HOST: &str = "api.eu.lever.co";
 pub const ASHBY_API_HOST: &str = "api.ashbyhq.com";
 pub const GITHUB_API_HOST: &str = "api.github.com";
+pub const HIMALAYAS_API_HOST: &str = "himalayas.app";
+pub const REMOTIVE_API_HOST: &str = "remotive.com";
+pub const JOBICY_API_HOST: &str = "jobicy.com";
+pub const REMOTEOK_API_HOST: &str = "remoteok.com";
 pub const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -241,7 +245,15 @@ fn validate_board_slug(slug: &str) -> Result<(), CollectorError> {
 fn is_allowlisted_host(host: &str) -> bool {
     matches!(
         host,
-        GREENHOUSE_API_HOST | LEVER_API_HOST | LEVER_EU_API_HOST | ASHBY_API_HOST | GITHUB_API_HOST
+        GREENHOUSE_API_HOST
+            | LEVER_API_HOST
+            | LEVER_EU_API_HOST
+            | ASHBY_API_HOST
+            | GITHUB_API_HOST
+            | HIMALAYAS_API_HOST
+            | REMOTIVE_API_HOST
+            | JOBICY_API_HOST
+            | REMOTEOK_API_HOST
     )
 }
 
@@ -255,6 +267,12 @@ fn parse_retry_after(value: &str) -> Option<Duration> {
             .duration_since(std::time::SystemTime::now())
             .unwrap_or_default(),
     )
+}
+
+#[cfg(test)]
+pub(crate) fn is_allowlisted_api_url(url: &Url) -> bool {
+    url.host_str()
+        .is_some_and(|host| is_allowlisted_host(host) && is_allowlisted_url(url, host))
 }
 
 fn is_allowlisted_url(url: &Url, expected_host: &str) -> bool {
@@ -294,8 +312,36 @@ fn is_allowlisted_url(url: &Url, expected_host: &str) -> bool {
                 && url.query().is_none()
         }
         GITHUB_API_HOST => is_allowlisted_github_path(&path, url),
+        HIMALAYAS_API_HOST => {
+            path == ["jobs", "api", "search"] && valid_search_query(url, &["q", "page"], "q")
+        }
+        REMOTIVE_API_HOST => path == ["api", "remote-jobs"] && url.query() == Some("limit=500"),
+        JOBICY_API_HOST => {
+            path == ["api", "jobs"] && valid_search_query(url, &["count", "tag"], "tag")
+        }
+        REMOTEOK_API_HOST => path == ["api"] && url.query().is_none(),
         _ => false,
     }
+}
+
+/// Busca de API pública: exatamente estes parâmetros, termo curto e sem
+/// caracteres de controle.
+fn valid_search_query(url: &Url, keys: &[&str], term_key: &str) -> bool {
+    let pairs = url.query_pairs().collect::<Vec<_>>();
+    pairs.len() == keys.len()
+        && pairs
+            .iter()
+            .zip(keys)
+            .all(|((key, _), expected)| key == expected)
+        && pairs.iter().all(|(key, value)| {
+            if key == term_key {
+                !value.trim().is_empty()
+                    && value.chars().count() <= 60
+                    && !value.chars().any(char::is_control)
+            } else {
+                matches!(value.as_ref(), "1" | "50")
+            }
+        })
 }
 
 /// Somente leitura pública: perfil, repositórios do dono e linguagens.

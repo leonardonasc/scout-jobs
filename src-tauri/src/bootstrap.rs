@@ -509,6 +509,19 @@ mod tests {
                 .await
                 .expect("foreign key integrity");
         assert_eq!(foreign_key_violations, 0);
+        // 0011 recria job_sources: a fonte antiga continua ligada às entradas,
+        // as chaves estrangeiras voltam ligadas e os adapters de API entram.
+        let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&app.database)
+            .await
+            .expect("foreign keys pragma");
+        assert_eq!(foreign_keys, 1);
+        sqlx::query("INSERT INTO job_sources (name, url, adapter, created_at, updated_at) VALUES ('Himalayas', 'https://himalayas.app', 'himalayas', 1, 1)").execute(&app.database).await.expect("api adapter allowed");
+        assert!(sqlx::query("INSERT INTO job_sources (name, url, adapter, created_at, updated_at) VALUES ('X', 'https://x.example', 'scraper', 1, 1)").execute(&app.database).await.is_err());
+        assert!(sqlx::query("DELETE FROM job_sources WHERE id = 1")
+            .execute(&app.database)
+            .await
+            .is_err());
         app.database.close().await;
 
         let reopened = initialize_at_with_available_space(root.path(), Some(u64::MAX))

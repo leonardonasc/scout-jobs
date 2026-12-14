@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "checkedAt": "2026-12-14",
+  "sources": [
+    {
+      "key": "himalayas",
+      "name": "Himalayas",
+      "kind": "api",
+      "adapter": "himalayas",
+      "url": "https://himalayas.app",
+      "intervalSeconds": 3600,
+      "description": "Vagas remotas do mundo todo, com busca pelo cargo.",
+      "terms": "Gratuita, sem chave. Exige crédito e link para o Himalayas; respostas em cache de 1 h."
+    },
+    {
+      "key": "remotive",
+      "name": "Remotive",
+      "kind": "api",
+      "adapter": "remotive",
+      "url": "https://remotive.com",
+      "intervalSeconds": 21600,
+      "description": "Vagas remotas de tecnologia (publicadas com 24 h de atraso).",
+      "terms": "Gratuita, sem chave. Até 4 consultas por dia (o app consulta a cada 6 h); exige crédito e link para o Remotive."
+    },
+    {
+      "key": "jobicy",
+      "name": "Jobicy",
+      "kind": "api",
+      "adapter": "jobicy",
+      "url": "https://jobicy.com",
+      "intervalSeconds": 3600,
+      "description": "Vagas remotas recentes, com busca pelo cargo.",
+      "terms": "Gratuita, sem chave. Exige crédito ao Jobicy e link para a vaga original."
+    },
+    {
+      "key": "remoteok",
+      "name": "Remote OK",
+      "kind": "api",
+      "adapter": "remoteok",
+      "url": "https://remoteok.com",
+      "intervalSeconds": 3600,
+      "description": "Vagas remotas; a lista completa é filtrada aqui pelo seu cargo.",
+      "terms": "Gratuita, sem chave. Exige mencionar o Remote OK e linkar a vaga original."
+    },
+    { "key": "gh-quintoandar", "name": "QuintoAndar", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/quintoandar", "intervalSeconds": 3600, "description": "Brasil · página pública de vagas (Greenhouse)." },
+    { "key": "gh-wildlifestudios", "name": "Wildlife Studios", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/wildlifestudios", "intervalSeconds": 3600, "description": "Brasil · página pública de vagas (Greenhouse)." },
+    { "key": "gh-vtex", "name": "VTEX", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/vtex", "intervalSeconds": 3600, "description": "Brasil e exterior · página pública de vagas (Greenhouse)." },
+    { "key": "gh-gympass", "name": "Wellhub", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/gympass", "intervalSeconds": 3600, "description": "Brasil e exterior · página pública de vagas (Greenhouse)." },
+    { "key": "gh-ebanx", "name": "EBANX", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/ebanx", "intervalSeconds": 3600, "description": "Brasil e exterior · página pública de vagas (Greenhouse)." },
+    { "key": "gh-stone", "name": "Stone", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/stone", "intervalSeconds": 3600, "description": "Brasil · página pública de vagas (Greenhouse)." },
+    { "key": "gh-inter", "name": "Inter", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/inter", "intervalSeconds": 3600, "description": "Brasil · página pública de vagas (Greenhouse)." },
+    { "key": "gh-c6bank", "name": "C6 Bank", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/c6bank", "intervalSeconds": 3600, "description": "Brasil · página pública de vagas (Greenhouse)." },
+    { "key": "gh-xpinc", "name": "XP Inc.", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/xpinc", "intervalSeconds": 3600, "description": "Brasil · página pública de vagas (Greenhouse)." },
+    { "key": "gh-jusbrasil", "name": "Jusbrasil", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/jusbrasil", "intervalSeconds": 3600, "description": "Brasil · página pública de vagas (Greenhouse)." },
+    { "key": "gh-agibank", "name": "Agibank", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/agibank", "intervalSeconds": 3600, "description": "Brasil · página pública de vagas (Greenhouse)." },
+    { "key": "lv-ciandt", "name": "CI&T", "kind": "company", "adapter": "lever", "url": "https://jobs.lever.co/ciandt", "intervalSeconds": 3600, "description": "Brasil e exterior · página pública de vagas (Lever)." },
+    { "key": "gh-gitlab", "name": "GitLab", "kind": "company", "adapter": "greenhouse", "url": "https://boards.greenhouse.io/gitlab", "intervalSeconds": 3600, "description": "Remoto global · página pública de vagas (Greenhouse)." }
+  ]
+}

@@ -269,6 +269,13 @@ fn semantic_tokens(value: &str) -> Vec<String> {
             "engenheiro" | "engenheira" | "engenharia" | "engineer" | "developer"
             | "desenvolvedor" | "desenvolvedora" | "desenvolvimento" => "software_role".to_owned(),
             "jr" | "junior" => "junior".to_owned(),
+            // Cargos em português casam com títulos em inglês das APIs.
+            "dados" => "data".to_owned(),
+            "analista" => "analyst".to_owned(),
+            "cientista" => "scientist".to_owned(),
+            "suporte" => "support".to_owned(),
+            "produto" => "product".to_owned(),
+            "gerente" => "manager".to_owned(),
             "sr" | "senior" => "senior".to_owned(),
             other => other.to_owned(),
         })
@@ -303,6 +310,7 @@ pub(crate) enum SourceAdapter {
     Greenhouse,
     Lever { eu: bool },
     Ashby,
+    Api(crate::collectors_api::ApiSource),
 }
 
 impl SourceAdapter {
@@ -312,6 +320,7 @@ impl SourceAdapter {
             Self::Lever { eu: true } => LEVER_EU_API_HOST,
             Self::Lever { eu: false } => LEVER_API_HOST,
             Self::Ashby => ASHBY_API_HOST,
+            Self::Api(source) => source.host(),
         }
     }
 }
@@ -533,9 +542,13 @@ pub(crate) async fn fetch_greenhouse(
 pub(crate) async fn fetch_public_source(
     adapter: SourceAdapter,
     board_slug: &str,
+    roles: &[String],
     transport: &impl HttpTransport,
 ) -> Result<CollectionResult, CollectorError> {
     match adapter {
+        SourceAdapter::Api(source) => {
+            crate::collectors_api::fetch_api_source(source, roles, transport).await
+        }
         SourceAdapter::Greenhouse => fetch_greenhouse(board_slug, transport).await,
         SourceAdapter::Lever { eu } => fetch_lever(board_slug, eu, transport).await,
         SourceAdapter::Ashby => fetch_ashby(board_slug, transport).await,
@@ -615,7 +628,7 @@ async fn fetch_ashby(
     parse_ashby_collection(&response.body)
 }
 
-async fn fetch_with_retries(
+pub(crate) async fn fetch_with_retries(
     url: &Url,
     transport: &impl HttpTransport,
 ) -> Result<HttpResponse, CollectorError> {
@@ -679,7 +692,7 @@ async fn fetch_with_retries(
     Err(last_error)
 }
 
-fn status_error(status: StatusCode) -> CollectorError {
+pub(crate) fn status_error(status: StatusCode) -> CollectorError {
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         CollectorError::AccessDenied
     } else if status == StatusCode::TOO_MANY_REQUESTS {
@@ -1003,6 +1016,13 @@ pub(crate) fn is_safe_job_url(value: &str) -> bool {
             segments.len() >= 3 && segments[1] == "jobs"
         }
         "jobs.lever.co" | "jobs.eu.lever.co" | "jobs.ashbyhq.com" => segments.len() >= 2,
+        // APIs públicas: o link de volta é a página da vaga na própria fonte.
+        "himalayas.app" => {
+            segments.len() >= 4 && segments[0] == "companies" && segments[2] == "jobs"
+        }
+        "remotive.com" => segments.len() >= 2 && segments[0] == "remote-jobs",
+        "jobicy.com" => segments.len() == 2 && segments[0] == "jobs",
+        "remoteok.com" => segments.len() == 2 && segments[0] == "remote-jobs",
         _ => false,
     };
     value.len() <= 2048
@@ -1519,9 +1539,10 @@ mod tests {
             client: reqwest::Client::new(),
             endpoint: server.uri(),
         };
-        let result = fetch_public_source(SourceAdapter::Lever { eu: false }, "acme", &transport)
-            .await
-            .expect("Lever mock pages");
+        let result =
+            fetch_public_source(SourceAdapter::Lever { eu: false }, "acme", &[], &transport)
+                .await
+                .expect("Lever mock pages");
         assert!(result.complete);
         assert_eq!(result.pages_scanned, 2);
         assert_eq!(result.jobs.len(), 100);
@@ -1556,9 +1577,10 @@ mod tests {
             endpoint: server.uri(),
         };
 
-        let result = fetch_public_source(SourceAdapter::Lever { eu: false }, "acme", &transport)
-            .await
-            .expect("bounded Lever mock collection");
+        let result =
+            fetch_public_source(SourceAdapter::Lever { eu: false }, "acme", &[], &transport)
+                .await
+                .expect("bounded Lever mock collection");
         assert!(!result.complete);
         assert_eq!(result.pages_scanned, 20);
         assert_eq!(result.jobs.len(), 2_000);
@@ -1579,7 +1601,7 @@ mod tests {
             client: reqwest::Client::new(),
             endpoint: server.uri(),
         };
-        let result = fetch_public_source(SourceAdapter::Ashby, "acme", &transport)
+        let result = fetch_public_source(SourceAdapter::Ashby, "acme", &[], &transport)
             .await
             .expect("Ashby mock feed");
         assert!(result.complete);

@@ -248,7 +248,7 @@ pub async fn validate_source(
         .await
         .map_err(|_| IpcError::database())?;
 
-    let fetched = fetch_with_timeout(adapter, &board_slug).await;
+    let fetched = fetch_with_timeout(adapter, &board_slug, &filter.desired_roles).await;
     match fetched {
         Ok(collection) => {
             let matching = collection
@@ -368,7 +368,7 @@ pub(crate) async fn run_collection(
         .await
         .map_err(|_| IpcError::storage())?;
     let run = begin_scan(&state.database, &source, trigger).await?;
-    let collection = match fetch_with_timeout(adapter, &board_slug).await {
+    let collection = match fetch_with_timeout(adapter, &board_slug, &filter.desired_roles).await {
         Ok(collection) => collection,
         Err(error) => {
             fail_scan(&state.database, &source, &run, &error).await?;
@@ -561,6 +561,17 @@ pub(crate) fn canonical_board_url(
     adapter: &str,
     value: &str,
 ) -> Result<(SourceAdapter, String, String), &'static str> {
+    if let Some(source) = crate::collectors_api::api_source(adapter) {
+        let expected = crate::collectors_api::canonical_url(source);
+        if value.trim_end_matches('/') != expected {
+            return Err("Use o endereço oficial da API pública.");
+        }
+        return Ok((
+            SourceAdapter::Api(source),
+            String::new(),
+            expected.to_owned(),
+        ));
+    }
     let url = Url::parse(value).map_err(|_| "URL do board inválida.")?;
     let segments = url
         .path_segments()
@@ -719,12 +730,13 @@ fn source_identity(source: &SourceRecord) -> Result<(SourceAdapter, String), Ipc
 async fn fetch_with_timeout(
     adapter: SourceAdapter,
     board_slug: &str,
+    roles: &[String],
 ) -> Result<CollectionResult, crate::collectors::CollectorError> {
     match tokio::time::timeout(COLLECTION_TIMEOUT, async {
         let client = SafeHttpClient::for_api_host(adapter.api_host())
             .await
             .map_err(crate::http_client::map_http_error)?;
-        fetch_public_source(adapter, board_slug, &client).await
+        fetch_public_source(adapter, board_slug, roles, &client).await
     })
     .await
     {
@@ -783,9 +795,14 @@ async fn ensure_domain_cooldown_elapsed(
         return Err(source_cooldown_error());
     }
     let domain = adapter.api_host();
+    let api_key = match adapter {
+        SourceAdapter::Api(source) => crate::collectors_api::adapter_key(source),
+        _ => "",
+    };
     let domain_next_run_at: Option<i64> = sqlx::query_scalar(
-        "SELECT MAX(next_run_at) FROM job_sources WHERE (adapter = 'greenhouse' AND ? = 'boards-api.greenhouse.io') OR (adapter = 'ashby' AND ? = 'api.ashbyhq.com') OR (adapter = 'lever' AND ((url LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.eu.lever.co') OR (url NOT LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.lever.co')))"
+        "SELECT MAX(next_run_at) FROM job_sources WHERE (adapter = ? AND adapter IN ('himalayas', 'remotive', 'jobicy', 'remoteok')) OR (adapter = 'greenhouse' AND ? = 'boards-api.greenhouse.io') OR (adapter = 'ashby' AND ? = 'api.ashbyhq.com') OR (adapter = 'lever' AND ((url LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.eu.lever.co') OR (url NOT LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.lever.co')))"
     )
+    .bind(api_key)
     .bind(domain)
     .bind(domain)
     .bind(domain)
