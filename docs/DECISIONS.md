@@ -383,3 +383,12 @@ Pedido da pessoa testando o app instalado.
 - **"Análise incompleta" explica o motivo** ao passar o mouse ou focar, separando vaga e perfil, com a cobertura e o link para Meu contexto (detalhes em MATCHING.md).
 - **GitHub: projetos sem descrição.** A importação traz nome, link, linguagens e tópicos (como stacks); a descrição do repositório não é lida. Projetos já salvos não mudam.
 
+
+## Migrations sempre em LF (14/12/2026)
+
+- **Causa do problema:** o sqlx grava no banco o checksum dos bytes de cada migration. Um build feito num checkout do Windows com `core.autocrlf` (arquivos em CRLF) embutia checksums diferentes dos de um build com LF, com o mesmo SQL. Instalado por cima, o app abria em modo de recuperação ("checksum diferente") e recusava backups do build anterior ("histórico de versões não compatível").
+- **Regra:** `.gitattributes` força `*.sql` em LF em qualquer checkout. Migration aplicada continua imutável.
+- **Tolerância:** ao abrir o banco e ao importar um backup, um checksum que só difere no fim de linha (LF/CRLF do mesmo SQL) é aceito, e o histórico é alinhado ao do build atual. O schema e os dados não mudam. SQL realmente diferente continua recusado.
+- **Mensagens:**
+  - Backup mais novo informa a versão dos dados do arquivo e a do app.
+  - Migration alterada informa qual etapa difere.
