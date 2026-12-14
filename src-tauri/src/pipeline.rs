@@ -74,11 +74,24 @@ pub async fn persist_collection(
     timestamp: i64,
 ) -> Result<ScanCounts, sqlx::Error> {
     let mut counts = ScanCounts::default();
+    // "Somente Brasil (estrito)": vaga claramente de fora nem é gravada. As de
+    // local indeterminado ficam guardadas, escondidas na lista.
+    let brazil_only = crate::brazil::brazil_only(&mut **transaction).await;
     for job in &collection.jobs {
         let Some(filtered) = filter_job(job.clone(), filter) else {
             counts.ignored += 1;
             continue;
         };
+        if brazil_only
+            && crate::brazil::classify(
+                filtered.job.location_text.as_deref(),
+                filtered.country_code.as_deref(),
+                filtered.job.description_plain.as_deref(),
+            ) == crate::brazil::Scope::Outside
+        {
+            counts.ignored += 1;
+            continue;
+        }
         if filtered.location_warning {
             counts.location_warnings += 1;
         }
@@ -98,6 +111,7 @@ pub async fn persist_collection(
             UpsertResult::Ignored => counts.ignored += 1,
         }
     }
+    crate::brazil::classify_pending(transaction).await?;
     Ok(counts)
 }
 
@@ -137,7 +151,7 @@ async fn upsert_job(
 
     if let Some((entry_id, job_id)) = existing {
         sqlx::query(
-            "UPDATE jobs SET title = ?, description_plain = COALESCE(?, description_plain), seniority = COALESCE(?, seniority), workplace = COALESCE(?, workplace), employment_type = COALESCE(?, employment_type), location_text = COALESCE(?, location_text), country_code = COALESCE(?, country_code), published_at = COALESCE(?, published_at), last_seen_at = ?, content_hash = ?, status = 'active', updated_at = ? WHERE id = ?",
+            "UPDATE jobs SET title = ?, description_plain = COALESCE(?, description_plain), seniority = COALESCE(?, seniority), workplace = COALESCE(?, workplace), employment_type = COALESCE(?, employment_type), location_text = COALESCE(?, location_text), country_code = COALESCE(?, country_code), published_at = COALESCE(?, published_at), last_seen_at = ?, content_hash = ?, status = 'active', brazil_scope = NULL, updated_at = ? WHERE id = ?",
         )
         .bind(&job.title)
         .bind(&job.description_plain)
@@ -177,7 +191,7 @@ async fn upsert_job(
     .await?;
     let job_id = if let Some(job_id) = matching_job {
         sqlx::query(
-            "UPDATE jobs SET title = ?, description_plain = COALESCE(?, description_plain), seniority = COALESCE(?, seniority), workplace = COALESCE(?, workplace), employment_type = COALESCE(?, employment_type), location_text = COALESCE(?, location_text), country_code = COALESCE(?, country_code), published_at = COALESCE(?, published_at), last_seen_at = ?, content_hash = ?, status = 'active', updated_at = ? WHERE id = ?",
+            "UPDATE jobs SET title = ?, description_plain = COALESCE(?, description_plain), seniority = COALESCE(?, seniority), workplace = COALESCE(?, workplace), employment_type = COALESCE(?, employment_type), location_text = COALESCE(?, location_text), country_code = COALESCE(?, country_code), published_at = COALESCE(?, published_at), last_seen_at = ?, content_hash = ?, status = 'active', brazil_scope = NULL, updated_at = ? WHERE id = ?",
         )
         .bind(&job.title)
         .bind(&job.description_plain)
@@ -195,9 +209,11 @@ async fn upsert_job(
         .await?;
         job_id
     } else {
+        let company_id = company_id(transaction, job.company_name.as_deref(), timestamp).await?;
         sqlx::query_scalar::<_, i64>(
-            "INSERT INTO jobs (title, description_plain, seniority, workplace, employment_type, location_text, country_code, published_at, first_seen_at, last_seen_at, content_hash, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?) RETURNING id",
+            "INSERT INTO jobs (company_id, title, description_plain, seniority, workplace, employment_type, location_text, country_code, published_at, first_seen_at, last_seen_at, content_hash, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?) RETURNING id",
         )
+        .bind(company_id)
         .bind(&job.title)
         .bind(&job.description_plain)
         .bind(&filtered.seniority)
@@ -236,6 +252,41 @@ async fn upsert_job(
     } else {
         Ok(UpsertResult::Inserted)
     }
+}
+
+/// Empresa informada pela fonte (APIs públicas trazem o nome; boards de
+/// empresa mostram o nome da própria fonte). Reaproveita pelo nome normalizado.
+async fn company_id(
+    transaction: &mut Transaction<'_, Sqlite>,
+    name: Option<&str>,
+    timestamp: i64,
+) -> Result<Option<i64>, sqlx::Error> {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    let key = crate::matching::text::fold(name)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(id) = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM companies WHERE normalized_name = ? ORDER BY canonical_domain IS NOT NULL, id LIMIT 1",
+    )
+    .bind(&key)
+    .fetch_optional(&mut **transaction)
+    .await?
+    {
+        return Ok(Some(id));
+    }
+    sqlx::query_scalar(
+        "INSERT INTO companies (name, normalized_name, created_at, updated_at) VALUES (?, ?, ?, ?) RETURNING id",
+    )
+    .bind(name)
+    .bind(&key)
+    .bind(timestamp)
+    .bind(timestamp)
+    .fetch_one(&mut **transaction)
+    .await
+    .map(Some)
 }
 
 fn content_hash(title: &str, description: Option<&str>, location: Option<&str>) -> String {

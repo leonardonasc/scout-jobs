@@ -50,6 +50,7 @@ pub struct ScanHistoryItem {
     pub counts_json: String,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    pub trigger: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -247,7 +248,7 @@ pub async fn validate_source(
         .await
         .map_err(|_| IpcError::database())?;
 
-    let fetched = fetch_with_timeout(adapter, &board_slug).await;
+    let fetched = fetch_with_timeout(adapter, &board_slug, &filter.desired_roles).await;
     match fetched {
         Ok(collection) => {
             let matching = collection
@@ -336,9 +337,20 @@ pub async fn collect_source(
     state: State<'_, AppState>,
     public_id: String,
 ) -> Result<CollectionSummary, IpcError> {
-    let source_id = source_id_by_public_id(&state.database, &public_id).await?;
-    let _lease = SourceLease::acquire(&state, source_id)?;
-    let source = load_source(&state.database, &public_id).await?;
+    run_collection(&app, &state, &public_id, "manual").await
+}
+
+/// Uma coleta completa de uma fonte, usada pelo botão e pelo agendador.
+/// `trigger` é `manual`, `startup` ou `scheduled`.
+pub(crate) async fn run_collection(
+    app: &AppHandle,
+    state: &AppState,
+    public_id: &str,
+    trigger: &'static str,
+) -> Result<CollectionSummary, IpcError> {
+    let source_id = source_id_by_public_id(&state.database, public_id).await?;
+    let _lease = SourceLease::acquire(state, source_id)?;
+    let source = load_source(&state.database, public_id).await?;
     let (adapter, board_slug) = source_identity(&source)?;
     if source.status != "active" || source.enabled != 1 || source.policy_reviewed_at.is_none() {
         return Err(IpcError::invalid(
@@ -355,12 +367,12 @@ pub async fn collect_source(
     ensure_growth_room(&state.app_data_dir, RUN_RESERVE_BYTES)
         .await
         .map_err(|_| IpcError::storage())?;
-    let run = begin_scan(&state.database, &source, "manual").await?;
-    let collection = match fetch_with_timeout(adapter, &board_slug).await {
+    let run = begin_scan(&state.database, &source, trigger).await?;
+    let collection = match fetch_with_timeout(adapter, &board_slug, &filter.desired_roles).await {
         Ok(collection) => collection,
         Err(error) => {
             fail_scan(&state.database, &source, &run, &error).await?;
-            emit_updated(&app, &source.public_id, &run.public_id);
+            emit_updated(app, &source.public_id, &run.public_id);
             return Err(IpcError::collector(&error));
         }
     };
@@ -372,15 +384,15 @@ pub async fn collect_source(
     {
         let error = crate::collectors::CollectorError::StorageUnavailable;
         let _ = fail_scan(&state.database, &source, &run, &error).await;
-        emit_updated(&app, &source.public_id, &run.public_id);
+        emit_updated(app, &source.public_id, &run.public_id);
         return Err(IpcError::storage());
     }
-    let counts = match persist_scan(&state, &source, &run, &collection, &filter).await {
+    let counts = match persist_scan(state, &source, &run, &collection, &filter).await {
         Ok(counts) => counts,
         Err(error) => {
             let failure = crate::collectors::CollectorError::PersistenceFailure;
             let _ = fail_scan(&state.database, &source, &run, &failure).await;
-            emit_updated(&app, &source.public_id, &run.public_id);
+            emit_updated(app, &source.public_id, &run.public_id);
             return Err(error);
         }
     };
@@ -389,6 +401,8 @@ pub async fn collect_source(
     } else {
         "partial"
     };
+    // Vagas novas ou alteradas já saem com compatibilidade calculada.
+    let _ = crate::matching::store::refresh_matches(state).await;
     let _ = app.emit(
         "jobs:changed",
         serde_json::json!({"sourceId":source.public_id,"runId":run.public_id}),
@@ -411,9 +425,9 @@ pub async fn list_scan_history(
     limit: Option<i64>,
 ) -> Result<Vec<ScanHistoryItem>, IpcError> {
     let limit = limit.unwrap_or(20).clamp(1, 100);
-    sqlx::query_as::<_, (String, String, String, i64, Option<i64>, i64, i64, String, Option<String>, Option<String>)>(
-        "SELECT r.public_id, s.name, sr.state, sr.started_at, sr.finished_at, sr.complete, sr.pages_scanned, sr.counts_json, e.code, e.sanitized_message FROM scan_source_runs sr JOIN scan_runs r ON r.id = sr.scan_run_id JOIN job_sources s ON s.id = sr.source_id LEFT JOIN scan_errors e ON e.source_run_id = sr.id ORDER BY sr.started_at DESC, sr.id DESC LIMIT ?",
-    ).bind(limit).fetch_all(&state.database).await.map(|rows| rows.into_iter().map(|r| ScanHistoryItem { run_id:r.0, source_name:r.1, state:r.2, started_at:r.3, finished_at:r.4, complete:r.5 == 1, pages_scanned:r.6, counts_json:r.7, error_code:r.8, error_message:r.9 }).collect()).map_err(|_| IpcError::database())
+    sqlx::query_as::<_, (String, String, String, i64, Option<i64>, i64, i64, String, Option<String>, Option<String>, String)>(
+        "SELECT r.public_id, s.name, sr.state, sr.started_at, sr.finished_at, sr.complete, sr.pages_scanned, sr.counts_json, e.code, e.sanitized_message, r.trigger FROM scan_source_runs sr JOIN scan_runs r ON r.id = sr.scan_run_id JOIN job_sources s ON s.id = sr.source_id LEFT JOIN scan_errors e ON e.source_run_id = sr.id ORDER BY sr.started_at DESC, sr.id DESC LIMIT ?",
+    ).bind(limit).fetch_all(&state.database).await.map(|rows| rows.into_iter().map(|r| ScanHistoryItem { run_id:r.0, source_name:r.1, state:r.2, started_at:r.3, finished_at:r.4, complete:r.5 == 1, pages_scanned:r.6, counts_json:r.7, error_code:r.8, error_message:r.9, trigger:r.10 }).collect()).map_err(|_| IpcError::database())
 }
 
 #[tauri::command]
@@ -422,8 +436,9 @@ pub async fn get_job(state: State<'_, AppState>, public_id: String) -> Result<Jo
         "SELECT j.id, j.public_id, c.name, j.title, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.last_seen_at, j.published_at FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.public_id = ?",
     ).bind(&public_id).fetch_optional(&state.database).await.map_err(|_| IpcError::database())?.ok_or_else(IpcError::not_found)?;
     let origins = sqlx::query_as::<_, (String, String, i64, i64)>(
-        "SELECT s.name, e.original_url, e.first_seen_at, e.last_seen_at FROM job_source_entries e JOIN job_sources s ON s.id = e.source_id WHERE e.job_id = ? ORDER BY e.first_seen_at",
-    ).bind(row.0).fetch_all(&state.database).await.map_err(|_| IpcError::database())?;
+        "SELECT s.name, e.original_url, e.first_seen_at, e.last_seen_at FROM job_source_entries e JOIN job_sources s ON s.id = e.source_id WHERE e.job_id = ?
+         UNION ALL SELECT 'Importada manualmente', COALESCE(m.url, ''), m.imported_at, m.imported_at FROM manual_job_entries m WHERE m.job_id = ? ORDER BY 3",
+    ).bind(row.0).bind(row.0).fetch_all(&state.database).await.map_err(|_| IpcError::database())?;
     Ok(JobDetail {
         public_id: row.1,
         company: row.2,
@@ -456,7 +471,8 @@ pub async fn open_job_url(
     public_id: String,
 ) -> Result<(), IpcError> {
     let value: Option<String> = sqlx::query_scalar(
-        "SELECT e.original_url FROM jobs j JOIN job_source_entries e ON e.job_id = j.id WHERE j.public_id = ? ORDER BY e.id LIMIT 1",
+        "SELECT url FROM (SELECT e.original_url AS url, 0 AS rank, e.id AS ord FROM jobs j JOIN job_source_entries e ON e.job_id = j.id WHERE j.public_id = ?1
+         UNION ALL SELECT m.url, 1, 0 FROM jobs j JOIN manual_job_entries m ON m.job_id = j.id WHERE j.public_id = ?1 AND m.url IS NOT NULL) ORDER BY rank, ord LIMIT 1",
     )
     .bind(public_id)
     .fetch_optional(&state.database)
@@ -545,6 +561,17 @@ pub(crate) fn canonical_board_url(
     adapter: &str,
     value: &str,
 ) -> Result<(SourceAdapter, String, String), &'static str> {
+    if let Some(source) = crate::collectors_api::api_source(adapter) {
+        let expected = crate::collectors_api::canonical_url(source);
+        if value.trim_end_matches('/') != expected {
+            return Err("Use o endereço oficial da API pública.");
+        }
+        return Ok((
+            SourceAdapter::Api(source),
+            String::new(),
+            expected.to_owned(),
+        ));
+    }
     let url = Url::parse(value).map_err(|_| "URL do board inválida.")?;
     let segments = url
         .path_segments()
@@ -566,6 +593,28 @@ pub(crate) fn canonical_board_url(
             &["jobs.lever.co", "jobs.eu.lever.co"],
         ),
         "ashby" => (SourceAdapter::Ashby, &["jobs.ashbyhq.com"]),
+        "gupy" => {
+            let slug = url
+                .host_str()
+                .and_then(|host| host.strip_suffix(".gupy.io"))
+                .unwrap_or_default();
+            if url.scheme() != "https"
+                || !segments.is_empty()
+                || url.port().is_some()
+                || url.query().is_some()
+                || url.fragment().is_some()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || !crate::collectors_gupy::is_known_company(slug)
+            {
+                return Err("Use a página de uma empresa do catálogo da Gupy.");
+            }
+            return Ok((
+                SourceAdapter::Gupy,
+                slug.to_owned(),
+                crate::collectors_gupy::canonical_url(slug),
+            ));
+        }
         _ => return Err("Adapter de vagas inválido."),
     };
     let token = segments.first().copied().unwrap_or_default();
@@ -703,12 +752,22 @@ fn source_identity(source: &SourceRecord) -> Result<(SourceAdapter, String), Ipc
 async fn fetch_with_timeout(
     adapter: SourceAdapter,
     board_slug: &str,
+    roles: &[String],
 ) -> Result<CollectionResult, crate::collectors::CollectorError> {
+    // Gupy: uma empresa por vez; a espera pela vez não conta no tempo limite.
+    let _gupy_turn = if adapter == SourceAdapter::Gupy {
+        Some(crate::collectors_gupy::GUPY_LOCK.lock().await)
+    } else {
+        None
+    };
     match tokio::time::timeout(COLLECTION_TIMEOUT, async {
-        let client = SafeHttpClient::for_api_host(adapter.api_host())
-            .await
-            .map_err(crate::http_client::map_http_error)?;
-        fetch_public_source(adapter, board_slug, &client).await
+        let client = if adapter == SourceAdapter::Gupy {
+            SafeHttpClient::for_gupy(board_slug).await
+        } else {
+            SafeHttpClient::for_api_host(adapter.api_host()).await
+        }
+        .map_err(crate::http_client::map_http_error)?;
+        fetch_public_source(adapter, board_slug, roles, &client).await
     })
     .await
     {
@@ -767,9 +826,15 @@ async fn ensure_domain_cooldown_elapsed(
         return Err(source_cooldown_error());
     }
     let domain = adapter.api_host();
+    let api_key = match adapter {
+        SourceAdapter::Api(source) => crate::collectors_api::adapter_key(source),
+        _ => "",
+    };
     let domain_next_run_at: Option<i64> = sqlx::query_scalar(
-        "SELECT MAX(next_run_at) FROM job_sources WHERE (adapter = 'greenhouse' AND ? = 'boards-api.greenhouse.io') OR (adapter = 'ashby' AND ? = 'api.ashbyhq.com') OR (adapter = 'lever' AND ((url LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.eu.lever.co') OR (url NOT LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.lever.co')))"
+        "SELECT MAX(next_run_at) FROM job_sources WHERE (adapter = ? AND adapter IN ('himalayas', 'remotive', 'jobicy', 'remoteok')) OR (adapter = 'greenhouse' AND ? = 'boards-api.greenhouse.io') OR (adapter = 'ashby' AND ? = 'api.ashbyhq.com') OR (adapter = 'gupy' AND ? = 'gupy.io') OR (adapter = 'lever' AND ((url LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.eu.lever.co') OR (url NOT LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.lever.co')))"
     )
+    .bind(api_key)
+    .bind(domain)
     .bind(domain)
     .bind(domain)
     .bind(domain)
@@ -1015,7 +1080,19 @@ pub struct IpcError {
 }
 
 impl IpcError {
-    fn invalid(message: &'static str) -> Self {
+    pub(crate) fn code(&self) -> &'static str {
+        self.code
+    }
+
+    pub(crate) fn system(message: &'static str) -> Self {
+        Self {
+            code: "system_error",
+            message,
+            retryable: true,
+        }
+    }
+
+    pub(crate) fn invalid(message: &'static str) -> Self {
         Self {
             code: "invalid_input",
             message,
@@ -1036,7 +1113,7 @@ impl IpcError {
             retryable: true,
         }
     }
-    fn database() -> Self {
+    pub(crate) fn database() -> Self {
         Self {
             code: "database_error",
             message: "Não foi possível concluir a operação no banco local.",

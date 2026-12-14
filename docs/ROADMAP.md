@@ -12,7 +12,7 @@ Entregar incrementalmente; cada fase tem critérios de aceite. Não implementar 
 | 6 — Scheduler e recursos | queue, leases, hourly/startup, tray, autostart, pause/offline, activity, cota inicial e limpeza segura | UI fecha e coleta continua; restart recupera; cota e dados protegidos testados |
 | 7 — Candidaturas | tabela/Kanban, etapas, snapshots, notas, agenda, ICS, lembretes, estatísticas | processo completo sem envio automático, versão exata preservada |
 | 8 — Expansão fontes | primeira fonte nova: Get on Board (API pública, após validar termos); catálogo verificado, configuração HTML/JSON/RSS, discovery, import/export JSON, browser opcional | novas fontes revisáveis, condições e dependências explícitas, sem bypass |
-| 9 — Robustez | backup/restore, recovery, criptografia opcional, PIN/credenciais, quota completa, updater, hardening | restauração e falhas testadas, dados preservados, sem gastos/telemetria |
+| 9 — Robustez | backup/restore, recovery, quota completa, hardening (criptografia e PIN cancelados em 14/12/2026; updater movido para a Fase 10) | restauração e falhas testadas, dados preservados, sem gastos/telemetria |
 | 10 — Polimento e distribuição | design final, acessibilidade, benchmarks, documentação usuário, NSIS/WebView2, versão assinada do updater | instalar/testar em Windows limpo, executar sem dev tools, medir recursos e publicar só com autorização |
 
 Ordem decidida em 11/12/2026: núcleo (perfil, matching, currículo otimizado) antes do scheduler. Numeração anterior: Perfil era 4, Matching 5, Documentos 6 e Scheduler 3; registros históricos em DECISIONS.md usam a numeração anterior. Até a Fase 6, a coleta é manual (botão por fonte/global); cota e backup pré-migration já existentes continuam valendo para novos arquivos.

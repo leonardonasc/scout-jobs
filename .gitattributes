@@ -1,0 +1,4 @@
+# Migrations do SQLite: o sqlx guarda um checksum do arquivo exato no banco.
+# Com CRLF (core.autocrlf no Windows) o checksum muda e bancos/backups ficam
+# "incompatíveis". Sempre LF, em qualquer checkout.
+*.sql text eol=lf

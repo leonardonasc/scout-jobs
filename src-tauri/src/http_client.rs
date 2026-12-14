@@ -11,6 +11,11 @@ pub const GREENHOUSE_API_HOST: &str = "boards-api.greenhouse.io";
 pub const LEVER_API_HOST: &str = "api.lever.co";
 pub const LEVER_EU_API_HOST: &str = "api.eu.lever.co";
 pub const ASHBY_API_HOST: &str = "api.ashbyhq.com";
+pub const GITHUB_API_HOST: &str = "api.github.com";
+pub const HIMALAYAS_API_HOST: &str = "himalayas.app";
+pub const REMOTIVE_API_HOST: &str = "remotive.com";
+pub const JOBICY_API_HOST: &str = "jobicy.com";
+pub const REMOTEOK_API_HOST: &str = "remoteok.com";
 pub const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -52,6 +57,28 @@ impl SafeHttpClient {
         if !is_allowlisted_host(host) {
             return Err(HttpClientError::EndpointDenied);
         }
+        Self::pinned(host).await
+    }
+
+    /// Página de vaga indicada pela pessoa (importação manual, uma requisição).
+    /// Fora da allowlist de coleta, mas com as mesmas travas: HTTPS, IP
+    /// público fixado, sem proxy e sem redirecionamento.
+    pub async fn for_user_page(host: &str) -> Result<Self, HttpClientError> {
+        if host.is_empty() || host.parse::<IpAddr>().is_ok() || !host.contains('.') {
+            return Err(HttpClientError::EndpointDenied);
+        }
+        Self::pinned(host).await
+    }
+
+    /// Subdomínio da Gupy de uma empresa do catálogo (páginas públicas).
+    pub async fn for_gupy(slug: &str) -> Result<Self, HttpClientError> {
+        if !crate::collectors_gupy::is_known_company(slug) {
+            return Err(HttpClientError::EndpointDenied);
+        }
+        Self::pinned(&crate::collectors_gupy::host(slug)).await
+    }
+
+    async fn pinned(host: &str) -> Result<Self, HttpClientError> {
         let addresses = tokio::net::lookup_host((host, 443))
             .await
             .map_err(|_| HttpClientError::UnsafeDns)?
@@ -69,9 +96,9 @@ impl SafeHttpClient {
             .pool_max_idle_per_host(1)
             .resolve(host, pinned_address)
             .user_agent(concat!(
-                env!("CARGO_PKG_NAME"),
-                "/",
-                env!("CARGO_PKG_VERSION")
+                "Scout/",
+                env!("CARGO_PKG_VERSION"),
+                " (app local de busca de vagas; +https://github.com/leonardonasc/scout-jobs)"
             ))
             .build()
             .map_err(|_| HttpClientError::RequestFailed)?;
@@ -83,13 +110,53 @@ impl SafeHttpClient {
     }
 
     pub async fn get(&self, url: &Url) -> Result<HttpResponse, HttpClientError> {
+        if let Some(slug) = self.host.strip_suffix(".gupy.io") {
+            // Páginas públicas da Gupy: HTML, só os caminhos permitidos.
+            let safe = url.scheme() == "https"
+                && url.host_str() == Some(self.host.as_str())
+                && url.port_or_known_default() == Some(443)
+                && url.username().is_empty()
+                && url.password().is_none()
+                && crate::collectors_gupy::is_known_company(slug)
+                && crate::collectors_gupy::is_allowed_path(url);
+            if !safe {
+                return Err(HttpClientError::EndpointDenied);
+            }
+            return self
+                .fetch(url, "text/html,application/xhtml+xml", 6 * 1024 * 1024)
+                .await;
+        }
         if !is_allowlisted_url(url, &self.host) {
             return Err(HttpClientError::EndpointDenied);
         }
+        self.fetch(url, "application/json", MAX_RESPONSE_BYTES)
+            .await
+    }
+
+    /// HTML de uma página no host deste cliente (limite de 3 MB).
+    pub async fn get_page(&self, url: &Url) -> Result<HttpResponse, HttpClientError> {
+        if url.scheme() != "https"
+            || url.host_str() != Some(self.host.as_str())
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some_and(|port| port != 443)
+        {
+            return Err(HttpClientError::EndpointDenied);
+        }
+        self.fetch(url, "text/html,application/xhtml+xml", 3 * 1024 * 1024)
+            .await
+    }
+
+    async fn fetch(
+        &self,
+        url: &Url,
+        accept: &str,
+        limit: usize,
+    ) -> Result<HttpResponse, HttpClientError> {
         let response = self
             .client
             .get(url.clone())
-            .header(reqwest::header::ACCEPT, "application/json")
+            .header(reqwest::header::ACCEPT, accept)
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
             .send()
             .await
@@ -118,7 +185,7 @@ impl SafeHttpClient {
         }
         if response
             .content_length()
-            .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
+            .is_some_and(|length| length > limit as u64)
         {
             return Err(HttpClientError::ResponseTooLarge);
         }
@@ -130,12 +197,17 @@ impl SafeHttpClient {
             .await
             .map_err(|_| HttpClientError::RequestFailed)?
         {
-            if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            if bytes.len().saturating_add(chunk.len()) > limit {
                 return Err(HttpClientError::ResponseTooLarge);
             }
             bytes.extend_from_slice(&chunk);
         }
-        let body = String::from_utf8(bytes).map_err(|_| HttpClientError::UnsupportedEncoding)?;
+        let body = if accept.starts_with("text/html") {
+            // Páginas podem vir com bytes inválidos: o texto útil está no JSON-LD.
+            String::from_utf8_lossy(&bytes).into_owned()
+        } else {
+            String::from_utf8(bytes).map_err(|_| HttpClientError::UnsupportedEncoding)?
+        };
         Ok(HttpResponse {
             status,
             retry_after,
@@ -197,7 +269,15 @@ fn validate_board_slug(slug: &str) -> Result<(), CollectorError> {
 fn is_allowlisted_host(host: &str) -> bool {
     matches!(
         host,
-        GREENHOUSE_API_HOST | LEVER_API_HOST | LEVER_EU_API_HOST | ASHBY_API_HOST
+        GREENHOUSE_API_HOST
+            | LEVER_API_HOST
+            | LEVER_EU_API_HOST
+            | ASHBY_API_HOST
+            | GITHUB_API_HOST
+            | HIMALAYAS_API_HOST
+            | REMOTIVE_API_HOST
+            | JOBICY_API_HOST
+            | REMOTEOK_API_HOST
     )
 }
 
@@ -211,6 +291,12 @@ fn parse_retry_after(value: &str) -> Option<Duration> {
             .duration_since(std::time::SystemTime::now())
             .unwrap_or_default(),
     )
+}
+
+#[cfg(test)]
+pub(crate) fn is_allowlisted_api_url(url: &Url) -> bool {
+    url.host_str()
+        .is_some_and(|host| is_allowlisted_host(host) && is_allowlisted_url(url, host))
 }
 
 fn is_allowlisted_url(url: &Url, expected_host: &str) -> bool {
@@ -249,8 +335,100 @@ fn is_allowlisted_url(url: &Url, expected_host: &str) -> bool {
                 && valid_slug(path[2])
                 && url.query().is_none()
         }
+        GITHUB_API_HOST => is_allowlisted_github_path(&path, url),
+        HIMALAYAS_API_HOST => {
+            path == ["jobs", "api", "search"] && valid_search_query(url, &["q", "page"], "q")
+        }
+        REMOTIVE_API_HOST => path == ["api", "remote-jobs"] && url.query() == Some("limit=500"),
+        JOBICY_API_HOST => {
+            path == ["api", "jobs"] && valid_search_query(url, &["count", "tag"], "tag")
+        }
+        REMOTEOK_API_HOST => path == ["api"] && url.query().is_none(),
         _ => false,
     }
+}
+
+/// Busca de API pública: exatamente estes parâmetros, termo curto e sem
+/// caracteres de controle.
+fn valid_search_query(url: &Url, keys: &[&str], term_key: &str) -> bool {
+    let pairs = url.query_pairs().collect::<Vec<_>>();
+    pairs.len() == keys.len()
+        && pairs
+            .iter()
+            .zip(keys)
+            .all(|((key, _), expected)| key == expected)
+        && pairs.iter().all(|(key, value)| {
+            if key == term_key {
+                !value.trim().is_empty()
+                    && value.chars().count() <= 60
+                    && !value.chars().any(char::is_control)
+            } else {
+                matches!(value.as_ref(), "1" | "50")
+            }
+        })
+}
+
+/// Somente leitura pública: perfil, repositórios do dono e linguagens.
+fn is_allowlisted_github_path(path: &[&str], url: &Url) -> bool {
+    match path {
+        ["users", login] => valid_github_login(login) && url.query().is_none(),
+        ["users", login, "repos"] => {
+            valid_github_login(login) && url.query() == Some("per_page=100&type=owner&sort=pushed")
+        }
+        ["repos", owner, repo, "languages"] => {
+            valid_github_login(owner) && valid_github_repo(repo) && url.query().is_none()
+        }
+        _ => false,
+    }
+}
+
+pub fn valid_github_login(login: &str) -> bool {
+    !login.is_empty()
+        && login.len() <= 39
+        && !login.starts_with('-')
+        && !login.ends_with('-')
+        && !login.contains("--")
+        && login
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+pub fn valid_github_repo(repo: &str) -> bool {
+    !repo.is_empty()
+        && repo.len() <= 100
+        && repo != "."
+        && repo != ".."
+        && repo
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+pub fn github_user_url(login: &str) -> Option<Url> {
+    valid_github_login(login)
+        .then(|| Url::parse(&format!("https://{GITHUB_API_HOST}/users/{login}")).ok())
+        .flatten()
+}
+
+pub fn github_repos_url(login: &str) -> Option<Url> {
+    valid_github_login(login)
+        .then(|| {
+            Url::parse(&format!(
+                "https://{GITHUB_API_HOST}/users/{login}/repos?per_page=100&type=owner&sort=pushed"
+            ))
+            .ok()
+        })
+        .flatten()
+}
+
+pub fn github_languages_url(owner: &str, repo: &str) -> Option<Url> {
+    (valid_github_login(owner) && valid_github_repo(repo))
+        .then(|| {
+            Url::parse(&format!(
+                "https://{GITHUB_API_HOST}/repos/{owner}/{repo}/languages"
+            ))
+            .ok()
+        })
+        .flatten()
 }
 
 fn valid_slug(slug: &str) -> bool {
@@ -374,6 +552,29 @@ mod tests {
         let unsafe_url = Url::parse("https://api.ashbyhq.com/v1/boards/company/jobs?content=true")
             .expect("valid URL syntax");
         assert!(!is_allowlisted_url(&unsafe_url, ASHBY_API_HOST));
+    }
+
+    #[test]
+    fn github_urls_are_limited_to_public_read_endpoints() {
+        let user = github_user_url("pessoa-teste").expect("user url");
+        let repos = github_repos_url("pessoa-teste").expect("repos url");
+        let languages = github_languages_url("pessoa-teste", "scout.app").expect("languages url");
+        for url in [&user, &repos, &languages] {
+            assert!(is_allowlisted_url(url, GITHUB_API_HOST), "{url}");
+        }
+        assert!(github_user_url("../admin").is_none());
+        assert!(github_user_url("-bad").is_none());
+        assert!(github_languages_url("ok", "..").is_none());
+        for denied in [
+            "https://api.github.com/user",
+            "https://api.github.com/users/a/repos",
+            "https://api.github.com/repos/a/b/contents/x",
+            "https://api.github.com/users/a/events",
+            "http://api.github.com/users/a",
+        ] {
+            let url = Url::parse(denied).expect("url");
+            assert!(!is_allowlisted_url(&url, GITHUB_API_HOST), "{denied}");
+        }
     }
 
     #[test]

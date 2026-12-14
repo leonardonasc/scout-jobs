@@ -53,7 +53,7 @@ IDs estáveis para rastrear implementação e testes. Defaults sugeridos sujeito
 - SYS-02: fechamento da janela minimiza na bandeja; encerramento explícito seguro; autostart opcional; coleta só enquanto processo ativo e PC acordado.
 - SYS-03: pausa temporária/indefinida, recuperação de uma coleta por fonte, suspensão offline, central de atividade e cancelamento seguro.
 - SYS-04: modo econômico/equilibrado/desempenho, modo jogo, redução de concorrência quando sobrecarregado, IA sob demanda.
-- SYS-05: tema light/dark/sistema, PT-BR inicial, PIN opcional (não criptografia), sem telemetria.
+- SYS-05: tema light/dark/sistema, PT-BR inicial, sem PIN nem login (cancelados pelo usuário em 14/12/2026), sem telemetria.
 - SYS-06: notificações nativas configuráveis (todas, alta compatibilidade, resumo, erros, lembretes), silêncio e pausa. Não prometer entrega quando aplicativo fechado/PC desligado.
 - SYS-07: 5 GB de dados gerenciados, cota ajustável, retenção, backup automático diário e manual, meta de 7 backups, exportação/restauração e recuperação. Nunca remover dados protegidos automaticamente.
 - SYS-08: JSON/CSV, backup completo, reset explícito com opção de backup; atualização confirmada e verificada, sem apagar dados.

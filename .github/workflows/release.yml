@@ -1,0 +1,52 @@
+# Publica uma release do Scout com os artefatos do updater (docs/RELEASING.md).
+# Desligado: só roda pelo botão "Run workflow" e cria a release como rascunho.
+# Precisa dos secrets TAURI_SIGNING_PRIVATE_KEY e
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD, que o dono do repositório cadastra.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão (X.Y.Z), igual à do tauri.conf.json"
+        required: true
+      notes:
+        description: "Notas da versão"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --frozen-lockfile
+      - name: Build assinado
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bun run tauri build --bundles nsis --config src-tauri/tauri.release.conf.json
+      - name: latest.json
+        env:
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        shell: bash
+        run: bun scripts/updater-manifest.ts "$VERSION" "$NOTES"
+      - name: Release (rascunho)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        shell: bash
+        run: |
+          dir=src-tauri/target/release/bundle/nsis
+          gh release create "v$VERSION" --draft \
+            --title "Scout $VERSION" --notes "$NOTES" \
+            "$dir/Scout_${VERSION}_x64-setup.exe" \
+            "$dir/Scout_${VERSION}_x64-setup.exe.sig" \
+            "$dir/latest.json"

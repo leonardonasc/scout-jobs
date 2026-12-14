@@ -5,13 +5,86 @@ use tauri::{AppHandle, Manager};
 
 use crate::app_state::AppState;
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Checksums que valem para uma migration: o do arquivo embutido e os do
+/// mesmo SQL só com fim de linha LF ou CRLF. O sqlx calcula o checksum sobre
+/// os bytes do arquivo; um checkout com `core.autocrlf` (Windows) gerava um
+/// app que recusava bancos e backups feitos por outro build com o mesmo SQL.
+pub(crate) fn equivalent_checksums(migration: &sqlx::migrate::Migration) -> Vec<Vec<u8>> {
+    use sha2::{Digest, Sha384};
+    let lf = migration.sql.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    let mut checksums = vec![migration.checksum.to_vec()];
+    for variant in [lf, crlf] {
+        let checksum = Sha384::digest(variant.as_bytes()).to_vec();
+        if !checksums.contains(&checksum) {
+            checksums.push(checksum);
+        }
+    }
+    checksums
+}
+
+/// Migration conhecida cujo checksum registrado é o do mesmo SQL (só o fim
+/// de linha muda)? `None` quando a versão não existe neste app.
+pub(crate) fn same_migration(version: i64, checksum: &[u8]) -> Option<bool> {
+    MIGRATOR
+        .iter()
+        .find(|migration| {
+            migration.version == version && !migration.migration_type.is_down_migration()
+        })
+        .map(|migration| {
+            equivalent_checksums(migration)
+                .iter()
+                .any(|known| known.as_slice() == checksum)
+        })
+}
+
+/// Troca no histórico do banco o checksum de migrations que diferem só no
+/// fim de linha pelo checksum deste build. Não mexe no schema nem nos dados;
+/// checksum realmente diferente continua sendo recusado pelo sqlx.
+pub(crate) async fn align_line_ending_checksums(
+    database: &sqlx::SqlitePool,
+) -> Result<u64, sqlx::Error> {
+    let has_ledger: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(database)
+    .await?;
+    if !has_ledger {
+        return Ok(0);
+    }
+    let applied: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+            .fetch_all(database)
+            .await?;
+    let mut aligned = 0;
+    for (version, checksum) in applied {
+        let Some(migration) = MIGRATOR.iter().find(|migration| {
+            migration.version == version && !migration.migration_type.is_down_migration()
+        }) else {
+            continue;
+        };
+        if migration.checksum.as_ref() == checksum.as_slice() {
+            continue;
+        }
+        if same_migration(version, &checksum) == Some(true) {
+            aligned += sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+                .bind(migration.checksum.as_ref())
+                .bind(version)
+                .execute(database)
+                .await?
+                .rows_affected();
+        }
+    }
+    Ok(aligned)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum BootstrapError {
-    #[error("nÃ£o foi possÃvel preparar os diretÃ³rios de dados")]
+    #[error("Não foi possível preparar as pastas de dados do Scout.")]
     Directory(#[from] std::io::Error),
-    #[error("nÃ£o foi possÃvel abrir o banco local")]
+    #[error("Não foi possível abrir o banco local.")]
     Database(#[from] sqlx::Error),
     #[error("Falha ao validar ou aplicar migrations locais. Preserve o banco e consulte o diagnóstico de inicialização antes de tentar novamente.")]
     Migration(#[from] sqlx::migrate::MigrateError),
@@ -19,14 +92,16 @@ pub enum BootstrapError {
     MigrationVersionMismatch { version: i64 },
     #[error("Há boards duplicados para o mesmo adapter. A migration foi interrompida sem remover registros; revise os dados antes de tentar novamente.")]
     DuplicateBoards,
-    #[error("diretÃ³rio local do aplicativo indisponÃvel")]
+    #[error("A pasta de dados do aplicativo não está disponível.")]
     AppData(#[from] tauri::Error),
-    #[error("espaÃ§o insuficiente para proteger o banco antes da migration: {0}")]
+    #[error("Espaço insuficiente para proteger o banco antes da migration: {0}")]
     InsufficientSpace(String),
-    #[error("o snapshot prÃ©-migration nÃ£o passou na verificaÃ§Ã£o de integridade")]
+    #[error("O snapshot pré-migration não passou na verificação de integridade.")]
     InvalidSnapshot,
-    #[error("nÃ£o foi possÃvel concluir a verificaÃ§Ã£o de espaÃ§o em disco")]
+    #[error("Não foi possível concluir a verificação de espaço em disco.")]
     BlockingTask(#[from] tokio::task::JoinError),
+    #[error("O banco local não passou na verificação de integridade. Ele foi preservado sem alterações.")]
+    Corrupted,
 }
 
 const DATA_DIRECTORIES: &[&str] = &[
@@ -45,18 +120,22 @@ const DATA_DIRECTORIES: &[&str] = &[
     "recovery",
 ];
 
-const MANAGED_DATA_LIMIT: u64 = 5_000_000_000;
+pub(crate) const MANAGED_DATA_LIMIT: u64 = 5_000_000_000;
 const MIGRATION_RESERVE: u64 = 64 * 1024 * 1024;
 
-pub async fn initialize(app: &AppHandle) -> Result<AppState, BootstrapError> {
+pub fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, BootstrapError> {
     let app_data_dir = app.path().app_local_data_dir()?;
     // Development runs never open the installed application's live data directory.
     #[cfg(debug_assertions)]
     let app_data_dir = app_data_dir.join("dev");
-    initialize_at(&app_data_dir).await
+    Ok(app_data_dir)
 }
 
-async fn initialize_at(app_data_dir: &Path) -> Result<AppState, BootstrapError> {
+pub async fn initialize(app: &AppHandle) -> Result<AppState, BootstrapError> {
+    initialize_at(&data_dir(app)?).await
+}
+
+pub(crate) async fn initialize_at(app_data_dir: &Path) -> Result<AppState, BootstrapError> {
     initialize_at_with_available_space(app_data_dir, None).await
 }
 
@@ -65,6 +144,7 @@ async fn initialize_at_with_available_space(
     available_space_override: Option<u64>,
 ) -> Result<AppState, BootstrapError> {
     prepare_data_directories(app_data_dir)?;
+    crate::data_transfer::clean_stale_staging(app_data_dir);
     let database_path = app_data_dir.join("database").join("career.db");
     let existing_database = database_path.exists() && std::fs::metadata(&database_path)?.len() > 0;
 
@@ -79,6 +159,18 @@ async fn initialize_at_with_available_space(
         .max_connections(4)
         .connect_with(options)
         .await?;
+    if existing_database {
+        // Banco danificado nunca é recriado nem migrado: o app abre em modo
+        // de recuperação e o arquivo fica como está.
+        let check: Result<Vec<String>, _> = sqlx::query_scalar("PRAGMA quick_check")
+            .fetch_all(&database)
+            .await;
+        if !matches!(check.as_deref(), Ok([ok]) if ok == "ok") {
+            database.close().await;
+            return Err(BootstrapError::Corrupted);
+        }
+    }
+    align_line_ending_checksums(&database).await?;
     let migrations_pending = has_pending_migrations(&database).await?;
     if existing_database && migrations_pending {
         backup_before_migration(&database, app_data_dir, available_space_override).await?;
@@ -87,6 +179,8 @@ async fn initialize_at_with_available_space(
         ensure_source_boards_unique(&database).await?;
     }
     MIGRATOR.run(&database).await.map_err(map_migration_error)?;
+    // Classificação "Somente Brasil" das vagas guardadas (idempotente).
+    crate::brazil::backfill(&database).await?;
 
     Ok(AppState {
         database,
@@ -95,6 +189,7 @@ async fn initialize_at_with_available_space(
         writer: tokio::sync::Mutex::new(()),
         collecting_sources: std::sync::Mutex::new(std::collections::HashSet::new()),
         public_boards_domain: tokio::sync::Semaphore::new(1),
+        pending_restore: std::sync::Mutex::new(None),
     })
 }
 
@@ -107,7 +202,9 @@ fn map_migration_error(error: sqlx::migrate::MigrateError) -> BootstrapError {
     }
 }
 
-async fn ensure_source_boards_unique(database: &sqlx::SqlitePool) -> Result<(), BootstrapError> {
+pub(crate) async fn ensure_source_boards_unique(
+    database: &sqlx::SqlitePool,
+) -> Result<(), BootstrapError> {
     let table_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_sources')",
     )
@@ -220,7 +317,7 @@ async fn backup_before_migration(
     snapshot_result
 }
 
-async fn validate_and_promote_snapshot(
+pub(crate) async fn validate_and_promote_snapshot(
     staging_path: &Path,
     backup_path: &Path,
 ) -> Result<(), BootstrapError> {
@@ -497,7 +594,7 @@ mod tests {
                 index_exists,
                 integrity.as_str()
             ),
-            ("3", 1, 1, true, "ok")
+            ("4", 1, 1, true, "ok")
         );
         let foreign_key_violations: i64 =
             sqlx::query_scalar("SELECT count(*) FROM pragma_foreign_key_check")
@@ -505,6 +602,19 @@ mod tests {
                 .await
                 .expect("foreign key integrity");
         assert_eq!(foreign_key_violations, 0);
+        // 0011 recria job_sources: a fonte antiga continua ligada às entradas,
+        // as chaves estrangeiras voltam ligadas e os adapters de API entram.
+        let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&app.database)
+            .await
+            .expect("foreign keys pragma");
+        assert_eq!(foreign_keys, 1);
+        sqlx::query("INSERT INTO job_sources (name, url, adapter, created_at, updated_at) VALUES ('Himalayas', 'https://himalayas.app', 'himalayas', 1, 1)").execute(&app.database).await.expect("api adapter allowed");
+        assert!(sqlx::query("INSERT INTO job_sources (name, url, adapter, created_at, updated_at) VALUES ('X', 'https://x.example', 'scraper', 1, 1)").execute(&app.database).await.is_err());
+        assert!(sqlx::query("DELETE FROM job_sources WHERE id = 1")
+            .execute(&app.database)
+            .await
+            .is_err());
         app.database.close().await;
 
         let reopened = initialize_at_with_available_space(root.path(), Some(u64::MAX))
@@ -635,7 +745,7 @@ mod tests {
             .fetch_one(&pool)
             .await
             .expect("schema epoch");
-        assert_eq!(value, "3");
+        assert_eq!(value, "4");
     }
 
     #[tokio::test]
@@ -921,5 +1031,61 @@ mod tests {
                 .extension()
                 .is_some_and(|extension| extension == "db")
         }));
+    }
+
+    /// Banco criado por um build com as migrations em CRLF (mesmo SQL): abre,
+    /// recebe as migrations novas e o histórico fica com os checksums deste
+    /// build. Era o "127.0.0.1"/recuperação depois de instalar por cima.
+    #[tokio::test]
+    async fn database_from_a_crlf_build_opens_and_migrates() {
+        use sha2::{Digest, Sha384};
+        let root = tempfile::tempdir().expect("root");
+        let database_path = root.path().join("database").join("career.db");
+        std::fs::create_dir_all(database_path.parent().expect("dir")).expect("dir");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true)
+                    .foreign_keys(true),
+            )
+            .await
+            .expect("database");
+        let mut older = sqlx::migrate!("./migrations");
+        older.migrations = std::borrow::Cow::Owned(
+            older
+                .migrations
+                .iter()
+                .filter(|migration| migration.version <= 12)
+                .cloned()
+                .collect(),
+        );
+        older.run(&pool).await.expect("apply up to 12");
+        for migration in older.migrations.iter() {
+            let crlf = migration.sql.replace("\r\n", "\n").replace('\n', "\r\n");
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+                .bind(Sha384::digest(crlf.as_bytes()).to_vec())
+                .bind(migration.version)
+                .execute(&pool)
+                .await
+                .expect("crlf ledger");
+        }
+        pool.close().await;
+
+        let state = initialize_at_with_available_space(root.path(), Some(u64::MAX))
+            .await
+            .expect("opens instead of recovery mode");
+        let rows: Vec<(i64, Vec<u8>)> =
+            sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(&state.database)
+                .await
+                .expect("ledger");
+        let expected: Vec<(i64, Vec<u8>)> = MIGRATOR
+            .iter()
+            .map(|migration| (migration.version, migration.checksum.to_vec()))
+            .collect();
+        assert_eq!(rows, expected);
+        state.database.close().await;
     }
 }

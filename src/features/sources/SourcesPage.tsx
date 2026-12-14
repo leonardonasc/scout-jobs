@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
@@ -205,20 +206,25 @@ export function SourcesPage() {
             antes de ativar.
           </p>
         </div>
-        <Button
-          className="secondary-button"
-          onClick={() => void invalidateSourceQueries()}
-          disabled={sources.isFetching || history.isFetching}
-          type="button"
-        >
-          <RefreshCw
-            size={14}
-            className={
-              sources.isFetching || history.isFetching ? "spin" : undefined
-            }
-          />
-          Atualizar
-        </Button>
+        <div className="activity-actions">
+          <Link className="secondary-button primary" to="/sources/find">
+            Fontes do Scout
+          </Link>
+          <Button
+            className="secondary-button"
+            onClick={() => void invalidateSourceQueries()}
+            disabled={sources.isFetching || history.isFetching}
+            type="button"
+          >
+            <RefreshCw
+              size={14}
+              className={
+                sources.isFetching || history.isFetching ? "spin" : undefined
+              }
+            />
+            Atualizar
+          </Button>
+        </div>
       </div>
       {listenerError && (
         <p className="query-error" role="status">
@@ -382,7 +388,11 @@ export function SourcesPage() {
                       ? "Validada · inativa"
                       : source.status === "active"
                         ? "Ativa"
-                        : source.status}
+                        : source.status === "error"
+                          ? "Com erro"
+                          : source.status === "paused"
+                            ? "Pausada"
+                            : source.status}
                 </span>
               </div>
               {source.status !== "active" && (
@@ -601,13 +611,13 @@ export function SourcesPage() {
               <strong>{item.sourceName}</strong>
               <span>
                 {timestamp(item.startedAt)} · {item.pagesScanned} página(s) ·{" "}
-                {item.state}
+                {SCAN_STATE_LABEL[item.state] ?? item.state}
               </span>
             </div>
             {item.errorMessage ? (
               <span className="scan-error-text">{item.errorMessage}</span>
             ) : (
-              <span>{item.countsJson}</span>
+              <span>{formatCounts(item.countsJson)}</span>
             )}
           </div>
         ))}
@@ -618,4 +628,31 @@ export function SourcesPage() {
       </p>
     </div>
   );
+}
+
+export const SCAN_STATE_LABEL: Record<string, string> = {
+  succeeded: "concluída",
+  partial: "parcial",
+  failed: "falhou",
+  running: "em andamento",
+  cancelled: "cancelada",
+};
+
+/** Contagens gravadas como JSON pelo backend, em texto legível. */
+export function formatCounts(countsJson: string): string {
+  try {
+    const counts = JSON.parse(countsJson) as Record<string, unknown>;
+    const value = (key: string) =>
+      typeof counts[key] === "number" ? (counts[key] as number) : 0;
+    const parts = [
+      `${value("inserted")} nova(s)`,
+      `${value("updated")} atualizada(s)`,
+      `${value("ignored")} fora dos filtros`,
+    ];
+    const warnings = value("locationWarnings");
+    if (warnings > 0) parts.push(`${warnings} aviso(s) de local`);
+    return parts.join(" · ");
+  } catch {
+    return "Sem contagens";
+  }
 }

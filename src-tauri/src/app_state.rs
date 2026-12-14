@@ -11,4 +11,6 @@ pub struct AppState {
     pub writer: Mutex<()>,
     pub collecting_sources: std::sync::Mutex<HashSet<i64>>,
     pub public_boards_domain: Semaphore,
+    /// Importação validada aguardando confirmação do usuário.
+    pub pending_restore: std::sync::Mutex<Option<crate::data_transfer::PendingRestore>>,
 }

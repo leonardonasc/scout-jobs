@@ -10,7 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "Scout", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 640, "center": true }],
+    "windows": [{ "label": "main", "title": "Scout", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 640, "center": true, "dragDropEnabled": false }],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self'; font-src 'self' data:"
     }
@@ -19,6 +19,28 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
-    "shortDescription": "Inteligência local de carreira"
+    "shortDescription": "Inteligência local de carreira",
+    "longDescription": "Encontra vagas em fontes públicas, compara com o seu perfil e prepara currículos e candidaturas, tudo neste computador.",
+    "publisher": "Scout",
+    "copyright": "Scout",
+    "category": "Productivity",
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["PortugueseBR"],
+        "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQyQTJFQURDMjBBNzBBOUYKUldTZkNxY2czT3FpUW9zMUNPMitucGRoOUpFandIL3cxeEs4TWFDaFc5ZTlvMDF2RDhDRkpodHkK",
+      "endpoints": [
+        "https://github.com/leonardonasc/scout-jobs/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
   }
 }
