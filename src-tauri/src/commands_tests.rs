@@ -98,7 +98,8 @@ async fn the_minimum_score_is_always_respected_and_hidden_jobs_are_counted() {
         hidden,
         HiddenJobs {
             hidden: 4,
-            incomplete: 3
+            incomplete: 3,
+            outside_brazil: 0
         }
     );
 
@@ -141,5 +142,53 @@ async fn sort_orders_are_stable() {
     assert_eq!(
         order(JobSort::Company).await,
         ["j2", "j1", "j4", "j5", "j3", "j6"]
+    );
+}
+
+#[tokio::test]
+async fn brazil_only_hides_jobs_from_abroad_and_counts_them() {
+    let pool = pool().await;
+    for id in 1..=4 {
+        job(
+            &pool,
+            id,
+            "Acme",
+            id,
+            Some((Some(80), 100, false, "eligible")),
+        )
+        .await;
+    }
+    for (id, scope) in [(1, "br"), (2, "outside"), (3, "unknown"), (4, "outside")] {
+        sqlx::query("UPDATE jobs SET brazil_scope = ? WHERE id = ?")
+            .bind(scope)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    // Vaga importada à mão aparece mesmo sem ser classificada como Brasil.
+    sqlx::query("INSERT INTO manual_job_entries (job_id, origin, url, imported_at) VALUES (4, 'url', 'https://example.com/vaga', 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let strict = JobFilters {
+        brazil_only: true,
+        ..JobFilters::default()
+    };
+    let shown = query_jobs(&pool, &strict, JobSort::Recent, 0)
+        .await
+        .unwrap();
+    assert_eq!(ids(&shown), ["j4", "j1"]);
+    let hidden = count_hidden(&pool, &strict).await.unwrap();
+    assert_eq!(hidden.outside_brazil, 2);
+
+    let all = JobFilters::default();
+    assert_eq!(
+        query_jobs(&pool, &all, JobSort::Recent, 0)
+            .await
+            .unwrap()
+            .len(),
+        4
     );
 }

@@ -5,6 +5,7 @@ import {
   groupJobs,
   hiddenText,
   minScoreLabel,
+  outsideBrazilText,
   readMinScore,
   readSort,
   scoreTone,
@@ -65,4 +66,10 @@ describe("job sorting and hidden count", () => {
       "5 vagas ocultas pela compatibilidade mínima (2 com análise incompleta ou sem nota).",
     );
   });
+});
+
+test("outsideBrazilText explains the Brazil-only filter", () => {
+  expect(outsideBrazilText(0)).toBeNull();
+  expect(outsideBrazilText(1)).toContain("1 vaga oculta");
+  expect(outsideBrazilText(36)).toContain("36 vagas ocultas");
 });

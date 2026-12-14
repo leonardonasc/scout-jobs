@@ -296,3 +296,23 @@ O usuário escolheu "Configurar atualização automática". O card dizia que pub
 - **Erros mostrados:** offline, sem release, assinatura inválida, plataforma não suportada e falha genérica. Os detalhes técnicos não aparecem na tela.
 - **Não implementado:** rollback automático do binário. Para voltar, a pessoa reinstala a versão anterior; os dados ficam e o backup de antes da atualização está na lista.
 - **Publicação:** passo a passo em `docs/RELEASING.md`. O workflow `.github/workflows/release.yml` é manual (workflow_dispatch), cria a release como rascunho e depende de secrets que o dono cadastra. Nenhuma release foi publicada e nenhum secret foi cadastrado.
+
+## Registro — "Somente Brasil (estrito)" (14/12/2026)
+Pedido do usuário: "quero só específico e estrito do Brasil por enquanto".
+- **Causa das vagas de fora:** o filtro de coleta só reconhecia três países no local (Brasil, EUA e Canadá). "India", "Poland", "UK" e "Remote (worldwide)" ficavam sem país e passavam.
+  - Diagnóstico no banco de desenvolvimento: 97 vagas, cerca de 26 do Brasil.
+  - Himalayas: 36 de 41 de fora. GitLab: 16 de 16 de fora. Jobicy: 12 de 13 de fora.
+- **Regra** (`brazil.rs`, versão 1). Cada vaga recebe `jobs.brazil_scope` (migration 0013):
+  - `br`: o local cita o Brasil, uma cidade, um estado ou uma sigla de UF sem conflito com siglas dos EUA; ou o país estruturado da fonte é BR; ou o local é genérico e o texto cita Brasil, CLT, CNPJ ou vale-refeição.
+  - `outside`: país estrangeiro, cidade ou região de fora, sigla de estado dos EUA, país estruturado diferente de BR, ou restrição explícita do tipo "US only".
+  - `unknown`: o resto ("Remote (worldwide)", "LATAM", "Americas" sem citar o Brasil, local vazio).
+  - O texto do local citando o Brasil vale mais que um país estruturado divergente.
+  - A classificação roda ao abrir (backfill idempotente; refeita quando a versão da regra muda) e a cada gravação da coleta.
+- **Preferência:** `app_metadata` `jobs.brazil_only`, ligada por padrão.
+  - Na coleta, vaga `outside` não é gravada. A `unknown` é guardada e fica escondida.
+  - Na lista, só aparecem as `br`. As vagas importadas à mão sempre aparecem.
+  - Nada já salvo é apagado. A tela mostra quantas vagas ficaram ocultas e tem o atalho "Mostrar também as de fora", que desliga o filtro.
+- **Assistente de fontes:** cada fonte do catálogo tem `brazilCoverage`.
+  - `global` (Himalayas, Remotive, Jobicy, Remote OK, GitLab): não vem marcada e mostra aviso.
+  - `mixed` (VTEX, Wellhub, EBANX, CI&T, QuintoAndar): mostra aviso de que só as vagas do Brasil aparecem.
+  - As fontes globais continuam no catálogo para quem desligar o filtro; nenhuma fonte já ativa foi desligada.

@@ -3,6 +3,7 @@ mod applications;
 mod autostart;
 mod backups;
 mod bootstrap;
+mod brazil;
 mod catalog;
 mod collection_commands;
 pub mod collectors;
@@ -115,6 +116,8 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::add_job_source,
             commands::list_jobs,
             commands::count_hidden_jobs,
+            commands::get_brazil_only,
+            commands::set_brazil_only,
             commands::get_job_match,
             commands::study_radar,
             manual_import::preview_manual_job,

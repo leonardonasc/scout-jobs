@@ -53,6 +53,8 @@ async fn seed(state: &AppState, name: &str, languages: &[&str]) {
     sqlx::query("INSERT INTO jobs (id, title, first_seen_at, last_seen_at, content_hash, created_at, updated_at) VALUES (1, 'Engenheira', 1, 1, 'hash', 1, 1)").execute(db).await.expect("job");
     sqlx::query("INSERT INTO job_source_entries (job_id, source_id, external_id, original_url, content_hash, first_seen_at, last_seen_at, scope_revision) VALUES (1, 1, 'ext-1', 'https://boards.greenhouse.io/empresa/jobs/1', 'hash', 1, 1, 1)").execute(db).await.expect("entry");
     sqlx::query("INSERT INTO scan_runs (id, trigger, state, started_at, finished_at) VALUES (1, 'manual', 'succeeded', 1, 2)").execute(db).await.expect("run");
+    // Como o app deixa as vagas: já classificadas para "Somente Brasil".
+    crate::brazil::backfill(db).await.expect("brazil scope");
 }
 
 async fn dump_rows(database: &SqlitePool) -> Vec<(String, i64, String)> {

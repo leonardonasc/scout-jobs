@@ -87,6 +87,14 @@ export function groupJobs<T extends { firstSeenAt: number }>(
 }
 
 /** Aviso de vagas escondidas pelo corte de compatibilidade. */
+/** Aviso do filtro "Somente Brasil" (null quando nada foi escondido). */
+export function outsideBrazilText(count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1
+    ? "1 vaga oculta por ser de fora do Brasil ou sem local claro."
+    : `${count} vagas ocultas por serem de fora do Brasil ou sem local claro.`;
+}
+
 export function hiddenText(hidden: number, incomplete: number): string | null {
   if (hidden <= 0) return null;
   const jobs = hidden === 1 ? "1 vaga oculta" : `${hidden} vagas ocultas`;

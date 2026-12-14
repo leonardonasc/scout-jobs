@@ -241,6 +241,9 @@ pub struct JobFilters {
     pub workplace: Option<String>,
     pub location: String,
     pub min_score: i64,
+    /// "Somente Brasil (estrito)": só vagas classificadas como do Brasil
+    /// (vagas importadas à mão sempre aparecem).
+    pub brazil_only: bool,
 }
 
 /// Ordem da lista. Desempate estável pela data de descoberta e pelo id.
@@ -307,6 +310,7 @@ fn job_filters(
         workplace: normalize_job_filter(workplace, &["remote", "hybrid", "onsite", "unknown"])?,
         location: clip(location),
         min_score,
+        brazil_only: false,
     })
 }
 
@@ -352,7 +356,13 @@ fn push_base_filters(builder: &mut QueryBuilder<'_, Sqlite>, filters: &JobFilter
         .push(" = '' OR instr(lower(COALESCE(j.location_text, '')), ")
         .push_bind(filters.location.clone())
         .push(") > 0)");
+    if filters.brazil_only {
+        builder.push(BRAZIL_PASS);
+    }
 }
+
+const BRAZIL_PASS: &str =
+    " AND (j.brazil_scope = 'br' OR j.id IN (SELECT job_id FROM manual_job_entries))";
 
 /// A vaga passa no corte de compatibilidade: nota calculada, no mínimo
 /// pedido e não inelegível. O corte vale sempre, inclusive para análise
@@ -422,14 +432,29 @@ pub async fn query_jobs(
 pub struct HiddenJobs {
     pub hidden: i64,
     pub incomplete: i64,
+    /// Vagas escondidas só por não serem do Brasil (com os demais filtros e
+    /// o corte de compatibilidade aplicados).
+    pub outside_brazil: i64,
 }
 
 pub async fn count_hidden(
     pool: &sqlx::SqlitePool,
     filters: &JobFilters,
 ) -> Result<HiddenJobs, sqlx::Error> {
+    let mut result = HiddenJobs::default();
+    if filters.brazil_only {
+        let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*)");
+        builder.push(JOB_FROM);
+        let mut without = filters.clone();
+        without.brazil_only = false;
+        push_base_filters(&mut builder, &without);
+        builder.push(" AND ");
+        push_score_pass(&mut builder, filters.min_score);
+        builder.push(" AND NOT").push(&BRAZIL_PASS[4..]);
+        result.outside_brazil = builder.build_query_scalar().fetch_one(pool).await?;
+    }
     if filters.min_score == 0 {
-        return Ok(HiddenJobs::default());
+        return Ok(result);
     }
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*), COALESCE(SUM(m.job_id IS NULL OR m.score IS NULL OR m.incomplete = 1 OR m.coverage < ",
@@ -442,7 +467,9 @@ pub async fn count_hidden(
     builder.push(" AND NOT ");
     push_score_pass(&mut builder, filters.min_score);
     let (hidden, incomplete): (i64, i64) = builder.build_query_as().fetch_one(pool).await?;
-    Ok(HiddenJobs { hidden, incomplete })
+    result.hidden = hidden;
+    result.incomplete = incomplete;
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -460,7 +487,8 @@ pub async fn list_jobs(
     // Cache desatualizado (perfil, vaga ou regra mudou) é recalculado antes de
     // listar; falha no matching não impede ver as vagas.
     let _ = crate::matching::store::refresh_matches(&state).await;
-    let filters = job_filters(query, seniorities, workplace, location, min_score)?;
+    let mut filters = job_filters(query, seniorities, workplace, location, min_score)?;
+    filters.brazil_only = crate::brazil::brazil_only(&state.database).await;
     let sort = JobSort::parse(sort.as_deref())?;
     let offset = offset.unwrap_or(0).clamp(0, i64::MAX - 100);
     query_jobs(&state.database, &filters, sort, offset)
@@ -477,10 +505,34 @@ pub async fn count_hidden_jobs(
     location: Option<String>,
     min_score: Option<i64>,
 ) -> Result<HiddenJobs, IpcError> {
-    let filters = job_filters(query, seniorities, workplace, location, min_score)?;
+    let mut filters = job_filters(query, seniorities, workplace, location, min_score)?;
+    filters.brazil_only = crate::brazil::brazil_only(&state.database).await;
     count_hidden(&state.database, &filters)
         .await
         .map_err(|_| database_error())
+}
+
+#[tauri::command]
+pub async fn get_brazil_only(state: State<'_, AppState>) -> Result<bool, IpcError> {
+    Ok(crate::brazil::brazil_only(&state.database).await)
+}
+
+#[tauri::command]
+pub async fn set_brazil_only(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<bool, IpcError> {
+    sqlx::query(
+        "INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(crate::brazil::BRAZIL_ONLY_KEY)
+    .bind(if enabled { "1" } else { "0" })
+    .execute(&state.database)
+    .await
+    .map_err(|_| database_error())?;
+    let _ = tauri::Emitter::emit(&app, "jobs:changed", serde_json::Value::Null);
+    Ok(enabled)
 }
 
 /// Texto da busca como frase FTS5 literal (sem operadores do usuário).

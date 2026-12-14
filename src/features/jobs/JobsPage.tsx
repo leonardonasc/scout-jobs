@@ -18,11 +18,13 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   countHiddenJobs,
+  getBrazilOnly,
   getIpcErrorMessage,
   getJob,
   listJobs,
   listSources,
   openJobUrl,
+  setBrazilOnly,
 } from "@/lib/tauri";
 import { EMPTY_TEXT, emptyReason } from "./emptyState";
 import { ManualImport } from "./ManualImport";
@@ -35,6 +37,7 @@ import {
   MIN_SCORE_OPTIONS,
   MIN_SCORE_STORAGE_KEY,
   minScoreLabel,
+  outsideBrazilText,
   readMinScore,
   readSort,
   SORT_OPTIONS,
@@ -56,6 +59,19 @@ function storage(): Storage | null {
 
 export function JobsPage() {
   const queryClient = useQueryClient();
+  const brazilOnly = useQuery({
+    queryKey: ["brazil-only"],
+    queryFn: getBrazilOnly,
+    retry: 0,
+  });
+  const changeBrazilOnly = useMutation({
+    networkMode: "always",
+    mutationFn: setBrazilOnly,
+    onSuccess: (value) => {
+      queryClient.setQueryData(["brazil-only"], value);
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
   const [search, setSearch] = useState("");
   const [seniorities, setSeniorities] = useState<string[]>([]);
   const [workplace, setWorkplace] = useState("");
@@ -143,13 +159,15 @@ export function JobsPage() {
     ],
     queryFn: () =>
       countHiddenJobs(search, seniorities, workplace, location, minScore),
-    enabled: minScore > 0,
     retry: 0,
   });
   const hiddenNotice =
     minScore > 0 && hidden.data
       ? hiddenText(hidden.data.hidden, hidden.data.incomplete)
       : null;
+  const brazilNotice = hidden.data
+    ? outsideBrazilText(hidden.data.outsideBrazil)
+    : null;
   const groupedJobs = groupJobs(jobItems, sort);
   const detail = useQuery({
     queryKey: ["job-detail", selectedJob],
@@ -224,6 +242,15 @@ export function JobsPage() {
       </label>
       <fieldset className="job-filters">
         <legend className="sr-only">Filtros de vagas</legend>
+        <label className="brazil-only-toggle">
+          <input
+            type="checkbox"
+            checked={brazilOnly.data ?? true}
+            disabled={brazilOnly.isPending || changeBrazilOnly.isPending}
+            onChange={(event) => changeBrazilOnly.mutate(event.target.checked)}
+          />
+          <span>Somente Brasil (estrito)</span>
+        </label>
         <div className="seniority-filter">
           <span>Senioridade</span>
           <SeniorityCheckboxes
@@ -281,6 +308,18 @@ export function JobsPage() {
           </select>
         </label>
       </fieldset>
+      {brazilNotice && (
+        <p className="jobs-hidden-notice" role="status">
+          {brazilNotice}{" "}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => changeBrazilOnly.mutate(false)}
+          >
+            Mostrar também as de fora
+          </button>
+        </p>
+      )}
       {hiddenNotice && !listEmpty && (
         <p className="jobs-hidden-notice" role="status">
           {hiddenNotice}{" "}

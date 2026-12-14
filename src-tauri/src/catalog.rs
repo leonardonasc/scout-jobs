@@ -39,6 +39,14 @@ pub struct CatalogEntry {
     pub description: String,
     #[serde(default)]
     pub terms: Option<String>,
+    /// Quanto da fonte é do Brasil: `brazil`, `mixed` (Brasil e exterior) ou
+    /// `global` (quase só vagas de fora). Globais não vêm marcadas.
+    #[serde(default = "default_coverage")]
+    pub brazil_coverage: String,
+}
+
+fn default_coverage() -> String {
+    "brazil".into()
 }
 
 pub fn catalog() -> Result<Catalog, IpcError> {
@@ -70,6 +78,7 @@ pub struct CatalogEntryView {
     pub description: String,
     pub terms: Option<String>,
     pub interval_seconds: i64,
+    pub brazil_coverage: String,
     /// Já existe uma fonte com o mesmo endereço.
     pub registered: bool,
     pub active: bool,
@@ -195,6 +204,7 @@ pub async fn get_source_catalog(state: State<'_, AppState>) -> Result<CatalogVie
                 description: entry.description,
                 terms: entry.terms,
                 interval_seconds: entry.interval_seconds,
+                brazil_coverage: entry.brazil_coverage,
             }
         })
         .collect();
