@@ -70,6 +70,14 @@ impl SafeHttpClient {
         Self::pinned(host).await
     }
 
+    /// Subdomínio da Gupy de uma empresa do catálogo (páginas públicas).
+    pub async fn for_gupy(slug: &str) -> Result<Self, HttpClientError> {
+        if !crate::collectors_gupy::is_known_company(slug) {
+            return Err(HttpClientError::EndpointDenied);
+        }
+        Self::pinned(&crate::collectors_gupy::host(slug)).await
+    }
+
     async fn pinned(host: &str) -> Result<Self, HttpClientError> {
         let addresses = tokio::net::lookup_host((host, 443))
             .await
@@ -88,9 +96,9 @@ impl SafeHttpClient {
             .pool_max_idle_per_host(1)
             .resolve(host, pinned_address)
             .user_agent(concat!(
-                env!("CARGO_PKG_NAME"),
-                "/",
-                env!("CARGO_PKG_VERSION")
+                "Scout/",
+                env!("CARGO_PKG_VERSION"),
+                " (app local de busca de vagas; +https://github.com/leonardonasc/scout-jobs)"
             ))
             .build()
             .map_err(|_| HttpClientError::RequestFailed)?;
@@ -102,6 +110,22 @@ impl SafeHttpClient {
     }
 
     pub async fn get(&self, url: &Url) -> Result<HttpResponse, HttpClientError> {
+        if let Some(slug) = self.host.strip_suffix(".gupy.io") {
+            // Páginas públicas da Gupy: HTML, só os caminhos permitidos.
+            let safe = url.scheme() == "https"
+                && url.host_str() == Some(self.host.as_str())
+                && url.port_or_known_default() == Some(443)
+                && url.username().is_empty()
+                && url.password().is_none()
+                && crate::collectors_gupy::is_known_company(slug)
+                && crate::collectors_gupy::is_allowed_path(url);
+            if !safe {
+                return Err(HttpClientError::EndpointDenied);
+            }
+            return self
+                .fetch(url, "text/html,application/xhtml+xml", 6 * 1024 * 1024)
+                .await;
+        }
         if !is_allowlisted_url(url, &self.host) {
             return Err(HttpClientError::EndpointDenied);
         }

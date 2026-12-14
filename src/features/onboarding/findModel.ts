@@ -5,13 +5,18 @@ export function defaultSelection(catalog: SourceCatalog): Set<string> {
   // Fontes globais (quase só vagas de fora) não vêm marcadas.
   return new Set(
     catalog.entries
-      .filter((entry) => !entry.active && entry.brazilCoverage !== "global")
+      .filter(
+        (entry) =>
+          !entry.active && !entry.optIn && entry.brazilCoverage !== "global",
+      )
       .map((entry) => entry.key),
   );
 }
 
 /** Aviso curto sobre a cobertura no Brasil (null quando é só Brasil). */
 export function coverageNote(entry: CatalogEntry): string | null {
+  if (entry.adapter === "gupy")
+    return "Sem API oficial: o Scout lê a página pública da empresa na Gupy, com poucas consultas. Vem desmarcada; marque se quiser.";
   if (entry.brazilCoverage === "global")
     return 'Quase só vagas de fora do Brasil; com o filtro "Somente Brasil" sobra muito pouco.';
   if (entry.brazilCoverage === "mixed")

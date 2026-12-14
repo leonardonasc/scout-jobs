@@ -521,6 +521,8 @@ export type CatalogEntry = {
   terms: string | null;
   intervalSeconds: number;
   brazilCoverage: "brazil" | "mixed" | "global";
+  adapter: string;
+  optIn: boolean;
   registered: boolean;
   active: boolean;
 };

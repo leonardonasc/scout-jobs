@@ -8,6 +8,7 @@ mod catalog;
 mod collection_commands;
 pub mod collectors;
 pub mod collectors_api;
+mod collectors_gupy;
 mod commands;
 mod data_transfer;
 pub mod http_client;

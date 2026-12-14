@@ -303,3 +303,36 @@ Pedido do usuário: adicionar vagas desses sites. Regra do projeto: só fonte gr
 | Trabalha Brasil | Não (só link, por ora) | Não tem API nem RSS. O robots.txt não bloqueia /vagas-de-emprego para robôs genéricos, mas bloqueia robôs de IA e de scraping ("BOTS DE TREINAMENTO DE IA E SCRAPING (Bloqueados para proteger dados)"). Os termos (26/03/2025) proíbem "qualquer tipo de uso ou reprodução, comercial ou não, do conteúdo" da plataforma sem consentimento; o conteúdo do usuário fica de fora dessa cláusula. Não há permissão clara. |
 
 Em todos, a importação manual continua: colar o texto da vaga, ou o link, que fica guardado só como link (`LINK_ONLY_SITES` em `manual_import.rs`, agora com Google e Trabalha Brasil). A busca no navegador fica com a pessoa.
+
+## Registro — Gupy: páginas públicas de uma lista curta de empresas (14/12/2026)
+- **Decisão do usuário:** no card "Ler páginas públicas de empresas na Gupy, mesmo sem permissão escrita?", ele escolheu "Ler uma lista curta de empresas".
+- **Risco aceito:**
+  - A Gupy não tem API pública gratuita; a API oficial é paga e só para empresas clientes.
+  - Os termos de uso não foram encontrados (gupy.io/termos-de-uso dá 404).
+  - O robots.txt dos subdomínios não proíbe a listagem, mas não há autorização escrita, e a Gupy pode mudar a página ou bloquear a qualquer momento.
+- **Empresas:** 7, validadas por requisição real em 14/12/2026, todas com página pública com vagas e robots.txt sem bloqueio.
+  - Stefanini (192 vagas), Compass UOL (11), Softplan (5), Zenvia (3), Sicredi (805), Localiza&Co (779) e Globo (16).
+  - Ficaram de fora as testadas sem página na Gupy (404): ciandt, totvs, zup, picpay, olist, dbserver, neoway, sinqia, locaweb, contaazul, rdstation, movile, ifood, senior, sankhya, cwi, dti, ilegra, involves, matera, luizalabs, magalu, btgpactual, unimed, natura, bry.
+  - Também ficou de fora a Conductor, que tem página na Gupy mas nenhuma vaga aberta.
+- **O que é lido**, só de `https://{empresa}.gupy.io`:
+  - `/robots.txt`, conferido a cada coleta (proibiu `/`, não coleta; proibiu `/jobs`, não abre detalhes);
+  - `/`, a listagem pública, usando o JSON que a própria página embute (`__NEXT_DATA__`): id, título, cidade, UF, país e modalidade;
+  - `/jobs/{id}`, o detalhe com descrição, responsabilidades, requisitos e data. Só para vagas do Brasil cujo título bate com os cargos do perfil, no máximo 5 por empresa a cada coleta.
+  - Os caminhos ficam numa allowlist no código. Nada de login, candidatura, `/candidates` ou `/companies`, nem endpoints internos.
+- **Ritmo:**
+  - uma requisição por vez para toda a Gupy (as empresas entram em fila) e 8 s entre requisições;
+  - cada empresa a cada 6 horas, com no máximo 7 requisições por coleta;
+  - com as 7 empresas ligadas, são até cerca de 49 requisições a cada 6 horas (cerca de 8 por hora);
+  - descrições já lidas ficam em cache enquanto o app está aberto;
+  - 429 ou 403 encerram a coleta sem nova tentativa e pausam todas as empresas da Gupy por 12 horas.
+- **Não implementado:** ETag/If-Modified-Since. A listagem da Gupy responde `Cache-Control: private, no-store`, e o cliente HTTP do app ainda não guarda validadores. O cache de descrições cobre a maior parte do ganho.
+- **Identificação:** o User-Agent é `Scout/<versão> (app local de busca de vagas; +https://github.com/leonardonasc/scout-jobs)`. Vale para todas as fontes.
+- **Atribuição:** cada vaga guarda o link `https://{empresa}.gupy.io/jobs/{id}` e aparece com a fonte "Empresa (Gupy)".
+- **Filtros:** cargos do perfil, "Somente Brasil" (vagas de outro país ficam com o país no local e são classificadas como de fora) e o resto da coleta, como as outras fontes.
+- **No assistente:** as 7 empresas vêm desmarcadas (`optIn`), com o aviso "Sem API oficial…" e os termos "Gupy (páginas públicas de empresas) — sem API oficial".
+- **Como desligar:**
+  - `collectors_gupy::ENABLED = false` tira as empresas do catálogo e recusa a coleta;
+  - remover uma entrada de `catalog/sources.json` tira uma empresa;
+  - a pessoa pode pausar cada fonte na tela Fontes.
+- **Importação manual:** um link `gupy.io` colado na importação manual continua guardado só como link.
+- **Migration** `0014_gupy_sources.sql`: amplia o CHECK de `job_sources.adapter` com `gupy`, pelo mesmo procedimento da 0011.
