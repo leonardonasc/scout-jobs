@@ -47,6 +47,13 @@ Implementado na migration `0004_profile.sql` (Fase 3). Diferenças em relação 
 - application_stages: name, sort_order, terminal_kind, active; default seed. Reorder transactionally; do not remove stage in use without remap.
 - applications: public_id, job_id nullable, stage_id, title_snapshot, company_snapshot, applied_at nullable, resume_version_id nullable, cover_letter_id nullable, archived_at, closure_reason; external manual application supported even without collected job.
 - application_events: application_id, event_type, old/new_state, occurred_at, data_json; application_notes: application_id, text; recruiter_contacts: application_id, name, contact details; calendar_events: application_id, title, start/end, timezone, description, uid; reminders: event_id/application_id, due_at, state, delivered_at, dedup_key.
+- Implementado na Fase 7 (migration `0012_applications.sql`):
+  - `application_stages(name, sort_order, terminal_kind hired|rejected|withdrawn, marks_applied, active)`, com as 10 etapas padrão. Etapas são renomeadas, reordenadas, criadas e desativadas (só sem candidatura nelas); nenhuma é apagada.
+  - `applications(public_id, job_id único quando presente, stage_id, title/company/url/source_snapshot, applied_at, resume_version_id, cover_letter_id, archived_at, closure_reason)`. Candidaturas externas têm `job_id` nulo.
+  - `application_events(event_type, old_value, new_value, occurred_at)`, `application_notes(text)` e `application_contacts(name, role, email, phone, link)` (no lugar de `recruiter_contacts`).
+  - `calendar_events(public_id, application_id, kind interview|test|deadline|other, title, starts_at, ends_at, location, description, uid único, cancelled_at)`. Horários em UTC (ms); o .ics sai em UTC, sem `timezone` por evento.
+  - `reminders(public_id, application_id, calendar_event_id, title, due_at, state pending|done|dismissed, origin manual|suggested, delivered_at, dedup_key único)`.
+  - Todas as chaves são `ON DELETE RESTRICT`. Exportação e restauração de dados já incluem as tabelas (cópia por tabela); backups antigos sem elas continuam importando.
 
 ### Sistema e armazenamento
 - settings: key PK, typed_json, schema_version; ai_providers: provider_key, endpoint, model, enabled, credential_reference only, limits_json, authorization state.

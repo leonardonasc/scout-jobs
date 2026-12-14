@@ -155,6 +155,7 @@ pub struct DataCounts {
     pub sources: i64,
     pub jobs: i64,
     pub scan_runs: i64,
+    pub applications: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -824,6 +825,7 @@ async fn count_data(database: &SqlitePool) -> Result<DataCounts, sqlx::Error> {
         sources: count(database, "job_sources").await?,
         jobs: count(database, "jobs").await?,
         scan_runs: count(database, "scan_runs").await?,
+        applications: count(database, "applications").await?,
     })
 }
 

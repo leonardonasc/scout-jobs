@@ -5,6 +5,8 @@ import {
   Outlet,
 } from "@tanstack/react-router";
 import { ActivityPage } from "./features/activity/ActivityPage";
+import { ApplicationsPage } from "./features/applications/ApplicationsPage";
+import { CalendarPage } from "./features/applications/CalendarPage";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
 import { JobsPage } from "./features/jobs/JobsPage";
 import { FindJobsPage } from "./features/onboarding/FindJobsPage";
@@ -58,7 +60,9 @@ const lettersRoute = createRoute({
 const applicationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/applications",
-  component: () => <PlaceholderPage screen={PLANNED.applications} />,
+  validateSearch: (search: Record<string, unknown>): { open?: string } =>
+    typeof search.open === "string" ? { open: search.open } : {},
+  component: ApplicationsPage,
 });
 const resumesRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -68,7 +72,7 @@ const resumesRoute = createRoute({
 const calendarRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/calendar",
-  component: () => <PlaceholderPage screen={PLANNED.calendar} />,
+  component: CalendarPage,
 });
 const profileRoute = createRoute({
   getParentRoute: () => rootRoute,

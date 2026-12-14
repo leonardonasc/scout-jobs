@@ -279,6 +279,7 @@ export type DataCounts = {
   sources: number;
   jobs: number;
   scanRuns: number;
+  applications: number;
 };
 
 export type ExportSummary = {

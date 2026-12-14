@@ -230,3 +230,15 @@ Pedido do usuário (14/12/2026): "o app recebe meu currículo e já busca vagas 
 ### Botão "Atualizar vagas" e senioridade (14/12/2026)
 - Pedido do usuário: botão "Atualizar vagas" no cabeçalho de Vagas. Reaproveita `collect_all_now` (mesmas cotas, pausas pedidas pelas fontes e limites). `SchedulerStatus` ganhou `cycleDone`, `cycleTotal` e `lastCycleNew` para mostrar "Atualizando… N de M fontes" e, no fim, "X vagas novas" ou o aviso de sem conexão. Um pedido explícito sem fonte para coletar agora conta como rodada concluída sem vagas novas. Sem fonte ativa, o botão leva a "Encontrar vagas para o seu perfil".
 - O seletor de senioridade no topo de "Meu contexto" foi desfeito a pedido do usuário ("já tem a opção de preferência de vagas na mesma tela"): a senioridade desejada continua em "Preferências de vagas", como antes.
+
+## Registro — Fase 7, candidaturas — 14/12/2026
+- **Registro sempre explícito.** "Registrar candidatura" na vaga, ou candidatura externa. Abrir o link da vaga não cria nem altera candidatura, e nada é enviado a ninguém. Uma candidatura por vaga coletada: um segundo pedido leva à existente.
+- **Snapshots.** Cargo, empresa, link e fonte são copiados no registro e podem ser editados; mudanças posteriores na vaga não mexem neles. Vaga encerrada ou sumida não encerra nem arquiva a candidatura.
+- **Versão exata.** A candidatura aponta para uma `resume_versions.id` (e uma carta) da mesma vaga, validado no Rust. As chaves RESTRICT impedem apagar a versão enviada.
+- **Etapas.** As 10 etapas do APP-01 vêm como padrão. "Marca envio" (padrão: Candidatado) grava a data de envio na primeira vez e sugere um lembrete de follow-up em 7 dias. Etapas finais têm tipo (contratado, reprovado, desistência).
+- **Retorno nas estatísticas.** Conta como retorno qualquer mudança de etapa depois da data de envio. Agrupamentos: fonte, mês do envio, currículo (com/sem versão do Scout) e cargo normalizado (sem senioridade).
+- **Agenda e lembretes.** Os compromissos sugerem um lembrete 24 h antes, que acompanha mudanças de horário até ser entregue. Um laço leve (60 s) entrega os lembretes vencidos uma única vez enquanto o app está aberto, inclusive na bandeja. Respeita a opção de notificações.
+  - A notificação traz só a contagem ("2 lembretes de candidaturas"), como a de vagas novas: a central do Windows guarda o texto.
+- **ICS.** RFC 5545 com UID estável (reexportar atualiza o evento no calendário), horários em UTC, escape e dobra de linhas, e `STATUS:CANCELLED` para cancelados. O arquivo vai para o local escolhido no diálogo nativo. Não há integração com Google/Outlook.
+- **Kanban acessível.** Arrastar e soltar com o mouse; pelo teclado, cada cartão tem botões de etapa anterior/próxima e uma lista de etapas. A tabela usa a mesma lista.
+- "Apagar perfil" não apaga candidaturas: elas não são dados do perfil.

@@ -34,6 +34,7 @@ const ROWS: { key: Exclude<keyof DataCounts, "profileName">; label: string }[] =
     { key: "sources", label: "Fontes de vagas" },
     { key: "jobs", label: "Vagas salvas" },
     { key: "scanRuns", label: "Histórico de coletas" },
+    { key: "applications", label: "Candidaturas" },
   ];
 
 function formatBytes(bytes: number) {
