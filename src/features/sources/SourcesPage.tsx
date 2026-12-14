@@ -624,7 +624,7 @@ export function SourcesPage() {
   );
 }
 
-const SCAN_STATE_LABEL: Record<string, string> = {
+export const SCAN_STATE_LABEL: Record<string, string> = {
   succeeded: "concluída",
   partial: "parcial",
   failed: "falhou",
@@ -633,7 +633,7 @@ const SCAN_STATE_LABEL: Record<string, string> = {
 };
 
 /** Contagens gravadas como JSON pelo backend, em texto legível. */
-function formatCounts(countsJson: string): string {
+export function formatCounts(countsJson: string): string {
   try {
     const counts = JSON.parse(countsJson) as Record<string, unknown>;
     const value = (key: string) =>

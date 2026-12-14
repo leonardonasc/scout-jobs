@@ -57,7 +57,7 @@ async fn seed(state: &AppState, name: &str, languages: &[&str]) {
 
 async fn dump_rows(database: &SqlitePool) -> Vec<(String, i64, String)> {
     let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' ORDER BY name",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' AND name NOT LIKE 'jobs_fts%' ORDER BY name",
     )
     .fetch_all(database)
     .await
@@ -131,6 +131,16 @@ async fn export_wipe_import_restores_every_table() {
         .expect("restore");
     assert_eq!(restored.counts, exported.counts);
     assert_eq!(dump_rows(&target.database).await, expected);
+    // Índice de busca refeito pelos gatilhos: aponta para as vagas restauradas.
+    let indexed: Vec<i64> = sqlx::query_scalar("SELECT rowid FROM jobs_fts ORDER BY rowid")
+        .fetch_all(&target.database)
+        .await
+        .expect("fts");
+    let jobs: Vec<i64> = sqlx::query_scalar("SELECT id FROM jobs ORDER BY id")
+        .fetch_all(&target.database)
+        .await
+        .expect("jobs");
+    assert_eq!(indexed, jobs);
     assert!(new_pc
         .path()
         .join("recovery")

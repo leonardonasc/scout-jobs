@@ -45,7 +45,7 @@ const DATA_DIRECTORIES: &[&str] = &[
     "recovery",
 ];
 
-const MANAGED_DATA_LIMIT: u64 = 5_000_000_000;
+pub(crate) const MANAGED_DATA_LIMIT: u64 = 5_000_000_000;
 const MIGRATION_RESERVE: u64 = 64 * 1024 * 1024;
 
 pub async fn initialize(app: &AppHandle) -> Result<AppState, BootstrapError> {

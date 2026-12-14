@@ -4,18 +4,39 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   BriefcaseBusiness,
   ExternalLink,
+  FileText,
+  Plus,
   Search,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getIpcErrorMessage, getJob, listJobs, openJobUrl } from "@/lib/tauri";
+import { ManualImport } from "./ManualImport";
+import { MatchExplanation } from "./MatchExplanation";
+import {
+  classificationLabel,
+  MIN_SCORE_OPTIONS,
+  MIN_SCORE_STORAGE_KEY,
+  minScoreLabel,
+  readMinScore,
+  scoreTone,
+} from "./matchModel";
 import { SeniorityCheckboxes } from "./SeniorityCheckboxes";
 import { SENIORITY_OPTIONS } from "./seniorities";
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 export function JobsPage() {
   const queryClient = useQueryClient();
@@ -23,13 +44,30 @@ export function JobsPage() {
   const [seniorities, setSeniorities] = useState<string[]>([]);
   const [workplace, setWorkplace] = useState("");
   const [location, setLocation] = useState("");
+  const [minScore, setMinScore] = useState(() => readMinScore(storage()));
+  const changeMinScore = (value: number) => {
+    setMinScore(value);
+    try {
+      storage()?.setItem(MIN_SCORE_STORAGE_KEY, String(value));
+    } catch {
+      // Sem armazenamento local o filtro vale só nesta sessão.
+    }
+  };
   const [selectedJob, setSelectedJob] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const [listenerError, setListenerError] = useState(false);
   const jobs = useInfiniteQuery({
-    queryKey: ["jobs", search, [...seniorities].sort(), workplace, location],
+    queryKey: [
+      "jobs",
+      search,
+      [...seniorities].sort(),
+      workplace,
+      location,
+      minScore,
+    ],
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
-      listJobs(search, pageParam, seniorities, workplace, location),
+      listJobs(search, pageParam, seniorities, workplace, location, minScore),
     getNextPageParam: (lastPage, allPages) =>
       lastPage.length === 50 ? allPages.length * 50 : undefined,
     networkMode: "always",
@@ -61,6 +99,7 @@ export function JobsPage() {
     void listen("jobs:changed", () => {
       void queryClient.invalidateQueries({ queryKey: ["jobs"] });
       void queryClient.invalidateQueries({ queryKey: ["job-detail"] });
+      void queryClient.invalidateQueries({ queryKey: ["job-match"] });
     })
       .then((stop) => {
         if (disposed) stop();
@@ -81,10 +120,20 @@ export function JobsPage() {
           <h1>Vagas</h1>
           <p className="page-lede">
             Resultados persistidos neste dispositivo, agrupados pela data de
-            descoberta.
+            descoberta, com a compatibilidade calculada a partir do seu perfil.
           </p>
         </div>
+        {!importing && (
+          <Button
+            className="secondary-button"
+            type="button"
+            onClick={() => setImporting(true)}
+          >
+            <Plus size={14} /> Importar vaga
+          </Button>
+        )}
       </div>
+      {importing && <ManualImport onClose={() => setImporting(false)} />}
       {listenerError && (
         <p className="query-error" role="status">
           Atualizações automáticas indisponíveis; atualize a lista manualmente.
@@ -124,6 +173,19 @@ export function JobsPage() {
           </select>
         </label>
         <label>
+          <span>Compatibilidade mínima</span>
+          <select
+            value={minScore}
+            onChange={(event) => changeMinScore(Number(event.target.value))}
+          >
+            {MIN_SCORE_OPTIONS.map((value) => (
+              <option key={value} value={value}>
+                {minScoreLabel(value)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           <span>Localização</span>
           <input
             value={location}
@@ -152,10 +214,14 @@ export function JobsPage() {
           <h2>
             {search
               ? "Nenhuma vaga corresponde à busca"
-              : "Nenhuma vaga salva ainda"}
+              : minScore > 0
+                ? `Nenhuma vaga com ${minScore}% ou mais de compatibilidade`
+                : "Nenhuma vaga salva ainda"}
           </h2>
           <p>
-            As vagas aparecerão aqui depois de uma coleta aprovada e concluída.
+            {minScore > 0
+              ? "Reduza a compatibilidade mínima ou escolha “Mostrar todas”. Vagas com análise incompleta nunca são escondidas."
+              : "As vagas aparecerão aqui depois de uma coleta aprovada e concluída."}
           </p>
         </div>
       )}
@@ -179,19 +245,47 @@ export function JobsPage() {
                       <p>
                         {job.company ?? "Empresa não informada pela fonte"}
                         {job.location ? ` · ${job.location}` : ""}
+                        {job.matchBestDirection
+                          ? ` · Melhor para ${job.matchBestDirection}`
+                          : ""}
                       </p>
                     </div>
-                    {job.workplace && (
-                      <span className="local-badge">
-                        {job.workplace === "remote"
-                          ? "Remoto"
-                          : job.workplace === "hybrid"
-                            ? "Híbrido"
-                            : job.workplace === "onsite"
-                              ? "Presencial"
-                              : job.workplace}
+                    <div className="job-badges">
+                      <span
+                        className="match-badge"
+                        data-tone={scoreTone(job.matchScore)}
+                        title={
+                          job.matchCoverage === null
+                            ? "Compatibilidade ainda não calculada"
+                            : `${classificationLabel(job.matchClassification)} · cobertura ${job.matchCoverage}%`
+                        }
+                      >
+                        {job.matchScore === null
+                          ? "Sem nota"
+                          : `${job.matchScore}% · ${classificationLabel(job.matchClassification)}`}
                       </span>
-                    )}
+                      {job.matchIncomplete && (
+                        <span className="match-badge" data-tone="incomplete">
+                          Análise incompleta
+                        </span>
+                      )}
+                      {job.matchEligibility === "ineligible" && (
+                        <span className="match-badge" data-tone="low">
+                          Fora das preferências
+                        </span>
+                      )}
+                      {job.workplace && (
+                        <span className="local-badge">
+                          {job.workplace === "remote"
+                            ? "Remoto"
+                            : job.workplace === "hybrid"
+                              ? "Híbrido"
+                              : job.workplace === "onsite"
+                                ? "Presencial"
+                                : job.workplace}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   {job.description && (
                     <p className="job-description">{job.description}</p>
@@ -221,7 +315,7 @@ export function JobsPage() {
                     >
                       {selectedJob === job.publicId
                         ? "Fechar detalhes"
-                        : "Ver detalhes e origens"}
+                        : "Ver compatibilidade e detalhes"}
                     </Button>
                     <Button
                       className="secondary-button"
@@ -231,12 +325,20 @@ export function JobsPage() {
                     >
                       <ExternalLink size={14} /> Abrir vaga no navegador
                     </Button>
+                    <Link
+                      className="secondary-button"
+                      to="/resumes/$jobId"
+                      params={{ jobId: job.publicId }}
+                    >
+                      <FileText size={14} /> Otimizar currículo para esta vaga
+                    </Link>
                   </div>
                   {selectedJob === job.publicId && (
                     <section
                       className="job-detail-panel"
                       aria-label="Detalhes da vaga"
                     >
+                      <MatchExplanation publicId={job.publicId} />
                       {detail.isPending && (
                         <p role="status">Consultando detalhes locais…</p>
                       )}
