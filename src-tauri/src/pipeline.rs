@@ -195,9 +195,11 @@ async fn upsert_job(
         .await?;
         job_id
     } else {
+        let company_id = company_id(transaction, job.company_name.as_deref(), timestamp).await?;
         sqlx::query_scalar::<_, i64>(
-            "INSERT INTO jobs (title, description_plain, seniority, workplace, employment_type, location_text, country_code, published_at, first_seen_at, last_seen_at, content_hash, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?) RETURNING id",
+            "INSERT INTO jobs (company_id, title, description_plain, seniority, workplace, employment_type, location_text, country_code, published_at, first_seen_at, last_seen_at, content_hash, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?) RETURNING id",
         )
+        .bind(company_id)
         .bind(&job.title)
         .bind(&job.description_plain)
         .bind(&filtered.seniority)
@@ -236,6 +238,41 @@ async fn upsert_job(
     } else {
         Ok(UpsertResult::Inserted)
     }
+}
+
+/// Empresa informada pela fonte (APIs públicas trazem o nome; boards de
+/// empresa mostram o nome da própria fonte). Reaproveita pelo nome normalizado.
+async fn company_id(
+    transaction: &mut Transaction<'_, Sqlite>,
+    name: Option<&str>,
+    timestamp: i64,
+) -> Result<Option<i64>, sqlx::Error> {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    let key = crate::matching::text::fold(name)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(id) = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM companies WHERE normalized_name = ? ORDER BY canonical_domain IS NOT NULL, id LIMIT 1",
+    )
+    .bind(&key)
+    .fetch_optional(&mut **transaction)
+    .await?
+    {
+        return Ok(Some(id));
+    }
+    sqlx::query_scalar(
+        "INSERT INTO companies (name, normalized_name, created_at, updated_at) VALUES (?, ?, ?, ?) RETURNING id",
+    )
+    .bind(name)
+    .bind(&key)
+    .bind(timestamp)
+    .bind(timestamp)
+    .fetch_one(&mut **transaction)
+    .await
+    .map(Some)
 }
 
 fn content_hash(title: &str, description: Option<&str>, location: Option<&str>) -> String {

@@ -247,9 +247,15 @@ export function JobsPage() {
             empty === "never-collected" ||
             empty === "collected-nothing") && (
             <div className="jobs-empty-actions">
-              <Link className="secondary-button primary" to="/sources">
-                {empty === "no-sources" ? "Adicionar fonte" : "Abrir Fontes"}
-              </Link>
+              {empty === "no-sources" || empty === "sources-inactive" ? (
+                <Link className="secondary-button primary" to="/sources/find">
+                  Encontrar vagas para o seu perfil
+                </Link>
+              ) : (
+                <Link className="secondary-button primary" to="/sources">
+                  Abrir Fontes
+                </Link>
+              )}
               <Button
                 className="secondary-button"
                 type="button"

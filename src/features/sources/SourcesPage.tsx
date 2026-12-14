@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
@@ -205,20 +206,25 @@ export function SourcesPage() {
             antes de ativar.
           </p>
         </div>
-        <Button
-          className="secondary-button"
-          onClick={() => void invalidateSourceQueries()}
-          disabled={sources.isFetching || history.isFetching}
-          type="button"
-        >
-          <RefreshCw
-            size={14}
-            className={
-              sources.isFetching || history.isFetching ? "spin" : undefined
-            }
-          />
-          Atualizar
-        </Button>
+        <div className="activity-actions">
+          <Link className="secondary-button primary" to="/sources/find">
+            Fontes do Scout
+          </Link>
+          <Button
+            className="secondary-button"
+            onClick={() => void invalidateSourceQueries()}
+            disabled={sources.isFetching || history.isFetching}
+            type="button"
+          >
+            <RefreshCw
+              size={14}
+              className={
+                sources.isFetching || history.isFetching ? "spin" : undefined
+              }
+            />
+            Atualizar
+          </Button>
+        </div>
       </div>
       {listenerError && (
         <p className="query-error" role="status">

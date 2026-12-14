@@ -54,11 +54,11 @@ export const EMPTY_TEXT: Record<EmptyReason, { title: string; body: string }> =
     },
     "no-sources": {
       title: "Nenhuma fonte de vagas cadastrada",
-      body: "O Scout só coleta das páginas de carreira que você cadastra em Fontes (Greenhouse, Lever ou Ashby). Você também pode importar uma vaga colando o texto ou o link.",
+      body: "Ative as fontes que já vêm no Scout (sites de vagas gratuitos e páginas de carreira de empresas) e a busca começa pelos cargos do seu perfil. Você também pode importar uma vaga colando o texto ou o link.",
     },
     "sources-inactive": {
       title: "Nenhuma fonte ativa",
-      body: "Suas fontes ainda não foram validadas e ativadas. Em Fontes, valide e ative pelo menos uma para a coleta começar.",
+      body: "Nenhuma fonte está ativa. Ative as fontes do Scout em um passo ou valide as suas em Fontes para a coleta começar.",
     },
     "never-collected": {
       title: "A primeira coleta ainda não rodou",

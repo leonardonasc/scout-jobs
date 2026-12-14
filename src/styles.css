@@ -2438,3 +2438,41 @@ h1 {
   gap: 8px;
   margin-top: 12px;
 }
+
+.find-group {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.find-group legend {
+  margin-bottom: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.find-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.find-active {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.find-chip {
+  padding: 0 9px;
+}
+
+.find-missing,
+.find-done {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
