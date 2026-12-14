@@ -19,6 +19,7 @@ mod resume;
 mod scheduler;
 mod storage;
 mod tray;
+mod updates;
 
 use tauri::Manager;
 
@@ -41,6 +42,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![autostart::MINIMIZED_ARG]),
@@ -64,6 +66,7 @@ pub fn run() -> Result<(), tauri::Error> {
             let _ = tauri::async_runtime::block_on(scheduler::recover_interrupted(&state.database));
             app.manage(state);
             app.manage(scheduler::Scheduler::default());
+            app.manage(updates::PendingUpdate::default());
             tray::build(app.handle())?;
             if autostart::started_minimized() {
                 if let Some(window) = app.get_webview_window("main") {
@@ -72,6 +75,7 @@ pub fn run() -> Result<(), tauri::Error> {
             }
             scheduler::start(app.handle().clone());
             applications::start_reminders(app.handle().clone());
+            updates::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -84,6 +88,10 @@ pub fn run() -> Result<(), tauri::Error> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            updates::get_update_settings,
+            updates::set_update_check_on_start,
+            updates::check_for_updates,
+            updates::install_update,
             applications::list_application_stages,
             applications::save_application_stages,
             applications::list_applications,
