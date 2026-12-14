@@ -71,3 +71,5 @@ Fontes desejadas confirmadas: LinkedIn, Google Jobs, Indeed, Glassdoor, Gupy, S�
 | Programathor, GeekHunter, TechTrampos, Revelo (sugeridas) | só manual (a validar) | colar texto/URL | sem API/feed verificado nesta pesquisa |
 
 Prioridade confirmada (11/12/2026): (1) importação manual por texto/URL, no núcleo junto da Fase 5 do ROADMAP, que cobre LinkedIn, Google Jobs, Indeed, Glassdoor, InfoJobs e as demais desde já; (2) Get on Board como primeira fonte nova (Fase 8), após validar termos; depois Himalayas/Remotive; (3) mais boards Greenhouse/Lever/Ashby de empresas brasileiras; (4) consultar Sólides (MCP), Gupy, Remotar e BNE sobre acesso autorizado.
+
+Revisão de 14/12/2026 (pedido do usuário): Gupy, Indeed, Google Jobs, Glassdoor e Trabalha Brasil foram rechecados em fontes primárias (termos, robots.txt e documentação de API). Nenhum entra de forma automática; todos ficam só por importação manual, e Google e Trabalha Brasil passaram a "só link". Evidências em DECISIONS.md.

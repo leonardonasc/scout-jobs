@@ -290,3 +290,16 @@ Pedido do usuário: "quero só específico e estrito do Brasil por enquanto".
   - `global` (Himalayas, Remotive, Jobicy, Remote OK, GitLab): não vem marcada e mostra aviso.
   - `mixed` (VTEX, Wellhub, EBANX, CI&T, QuintoAndar): mostra aviso de que só as vagas do Brasil aparecem.
   - As fontes globais continuam no catálogo para quem desligar o filtro; nenhuma fonte já ativa foi desligada.
+
+## Registro — Gupy, Indeed, Google Jobs, Glassdoor e Trabalha Brasil (14/12/2026)
+Pedido do usuário: adicionar vagas desses sites. Regra do projeto: só fonte gratuita, com API ou feed oficial, ou leitura permitida pelos termos e pelo robots.txt; sem scraping proibido e sem serviço pago (Apify etc.). Fontes primárias lidas em 14/12/2026:
+
+| Site | Automático? | Motivo e evidência |
+|---|---|---|
+| Gupy | Não (só link) | A API oficial exige token: "The Gupy API is available to customers on the Premium and Enterprise plans" (developers.gupy.io/reference/authentication), e o token é da empresa contratante. Não há endpoint público documentado. Os termos de uso não foram encontrados (gupy.io/termos-de-uso → 404). Os robots.txt de portal.gupy.io e de páginas de empresa (ex.: ciandt.gupy.io) não bloqueiam vagas, mas robots.txt não é autorização. **Decisão pendente do usuário:** ler as páginas públicas de carreira de empresas brasileiras na Gupy. |
+| Indeed | Não (só link) | robots.txt (br.indeed.com) tem "Disallow: /viewjob" e "Disallow: /rc/" para qualquer robô. Os termos limitam o uso a "personal, non-commercial purpose of seeking employment". Não foi encontrada API pública gratuita de busca: docs.indeed.com devolveu 403. |
+| Google Jobs | Não (só link) | google.com/robots.txt tem "Disallow: /search", e os termos proíbem "using automated means to access content ... in violation of the machine-readable instructions". A Custom Search JSON API "is closed to new customers". Cloud Talent Solution serve para indexar vagas próprias, não para buscar as de terceiros. |
+| Glassdoor | Não (só link) | robots.txt (glassdoor.com.br) bloqueia "/jobview/", "/search/" e "/job-listing/details.htm" para qualquer robô. Os termos e a página de API devolveram 403; não há API pública confirmada. |
+| Trabalha Brasil | Não (só link, por ora) | Não tem API nem RSS. O robots.txt não bloqueia /vagas-de-emprego para robôs genéricos, mas bloqueia robôs de IA e de scraping ("BOTS DE TREINAMENTO DE IA E SCRAPING (Bloqueados para proteger dados)"). Os termos (26/03/2025) proíbem "qualquer tipo de uso ou reprodução, comercial ou não, do conteúdo" da plataforma sem consentimento; o conteúdo do usuário fica de fora dessa cláusula. Não há permissão clara. |
+
+Em todos, a importação manual continua: colar o texto da vaga, ou o link, que fica guardado só como link (`LINK_ONLY_SITES` em `manual_import.rs`, agora com Google e Trabalha Brasil). A busca no navegador fica com a pessoa.
