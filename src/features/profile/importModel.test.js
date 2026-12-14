@@ -264,8 +264,9 @@ describe("apply patch to drafts", () => {
     expect(result).toHaveLength(2);
     expect(result[0].key).toBe(existing.key);
     expect(result[0].location).toBe("Remoto");
-    expect(result[0].description).toBe("Descrição importada");
-    expect(result[0].achievementsText).toBe("Reduziu custos\nNovo resultado");
+    // Conquistas antigas já aparecem na descrição; a importada não sobrescreve.
+    expect(result[0].description).toBe("• Reduziu custos");
+    expect(result[0]).not.toHaveProperty("achievementsText");
     expect(result[0].stacksText).toBe("React, Rust");
     expect(result[1].company).toBe("Nova");
     expect(result[1].id).toBeNull();
@@ -326,5 +327,29 @@ describe("apply patch to drafts", () => {
     expect(
       unionList(["Node.js", "Programação"], ["node.js", "programacao", "Go"]),
     ).toEqual(["Node.js", "Programação", "Go"]);
+  });
+});
+
+describe("experiência importada sem descrição", () => {
+  test("conquistas importadas entram na descrição vazia", () => {
+    const existing = experienceToForm(experience({ id: 9 }));
+    const result = applyExperiencePatch([existing], {
+      experiences: {
+        add: [],
+        fill: [
+          experience({
+            id: 9,
+            description: "Next, React",
+            achievements: ["Entregou o app"],
+          }),
+        ],
+      },
+      projects: { add: [], fill: [] },
+      educations: { add: [], fill: [] },
+      certifications: { add: [], fill: [] },
+      languages: [],
+      skills: [],
+    });
+    expect(result[0].description).toBe("Next, React\n• Entregou o app");
   });
 });

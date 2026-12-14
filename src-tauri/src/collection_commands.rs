@@ -593,6 +593,28 @@ pub(crate) fn canonical_board_url(
             &["jobs.lever.co", "jobs.eu.lever.co"],
         ),
         "ashby" => (SourceAdapter::Ashby, &["jobs.ashbyhq.com"]),
+        "gupy" => {
+            let slug = url
+                .host_str()
+                .and_then(|host| host.strip_suffix(".gupy.io"))
+                .unwrap_or_default();
+            if url.scheme() != "https"
+                || !segments.is_empty()
+                || url.port().is_some()
+                || url.query().is_some()
+                || url.fragment().is_some()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || !crate::collectors_gupy::is_known_company(slug)
+            {
+                return Err("Use a página de uma empresa do catálogo da Gupy.");
+            }
+            return Ok((
+                SourceAdapter::Gupy,
+                slug.to_owned(),
+                crate::collectors_gupy::canonical_url(slug),
+            ));
+        }
         _ => return Err("Adapter de vagas inválido."),
     };
     let token = segments.first().copied().unwrap_or_default();
@@ -732,10 +754,19 @@ async fn fetch_with_timeout(
     board_slug: &str,
     roles: &[String],
 ) -> Result<CollectionResult, crate::collectors::CollectorError> {
+    // Gupy: uma empresa por vez; a espera pela vez não conta no tempo limite.
+    let _gupy_turn = if adapter == SourceAdapter::Gupy {
+        Some(crate::collectors_gupy::GUPY_LOCK.lock().await)
+    } else {
+        None
+    };
     match tokio::time::timeout(COLLECTION_TIMEOUT, async {
-        let client = SafeHttpClient::for_api_host(adapter.api_host())
-            .await
-            .map_err(crate::http_client::map_http_error)?;
+        let client = if adapter == SourceAdapter::Gupy {
+            SafeHttpClient::for_gupy(board_slug).await
+        } else {
+            SafeHttpClient::for_api_host(adapter.api_host()).await
+        }
+        .map_err(crate::http_client::map_http_error)?;
         fetch_public_source(adapter, board_slug, roles, &client).await
     })
     .await
@@ -800,9 +831,10 @@ async fn ensure_domain_cooldown_elapsed(
         _ => "",
     };
     let domain_next_run_at: Option<i64> = sqlx::query_scalar(
-        "SELECT MAX(next_run_at) FROM job_sources WHERE (adapter = ? AND adapter IN ('himalayas', 'remotive', 'jobicy', 'remoteok')) OR (adapter = 'greenhouse' AND ? = 'boards-api.greenhouse.io') OR (adapter = 'ashby' AND ? = 'api.ashbyhq.com') OR (adapter = 'lever' AND ((url LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.eu.lever.co') OR (url NOT LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.lever.co')))"
+        "SELECT MAX(next_run_at) FROM job_sources WHERE (adapter = ? AND adapter IN ('himalayas', 'remotive', 'jobicy', 'remoteok')) OR (adapter = 'greenhouse' AND ? = 'boards-api.greenhouse.io') OR (adapter = 'ashby' AND ? = 'api.ashbyhq.com') OR (adapter = 'gupy' AND ? = 'gupy.io') OR (adapter = 'lever' AND ((url LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.eu.lever.co') OR (url NOT LIKE 'https://jobs.eu.lever.co/%' AND ? = 'api.lever.co')))"
     )
     .bind(api_key)
+    .bind(domain)
     .bind(domain)
     .bind(domain)
     .bind(domain)

@@ -170,7 +170,15 @@ fn missing_information_reduces_coverage_without_penalty() {
     assert!(result
         .incomplete_reasons
         .iter()
-        .any(|reason| reason.contains("senioridade ou modalidade")));
+        .any(|reason| reason.contains("senioridade")));
+    assert!(result
+        .missing_in_job
+        .contains(&"A vaga não informa a senioridade".to_string()));
+    assert!(result
+        .missing_in_job
+        .iter()
+        .any(|reason| reason.contains("remota, híbrida ou presencial")));
+    assert_eq!(result.evaluated_criteria, 1);
 }
 
 #[test]
@@ -187,7 +195,11 @@ fn empty_profile_gives_null_score_and_explains_why() {
     assert!(result
         .incomplete_reasons
         .iter()
-        .any(|reason| reason.contains("perfil sem competências")));
+        .any(|reason| reason.contains("não tem competências")));
+    assert!(result
+        .missing_in_profile
+        .contains(&"Seu perfil não tem competências cadastradas".to_string()));
+    assert!(result.evaluated_criteria < result.total_criteria);
 }
 
 #[test]
@@ -329,4 +341,28 @@ fn single_direction_has_no_best_label() {
     let result = evaluate(&facts, &job(DESCRIPTION), &Weights::default());
     assert_eq!(result.directions.len(), 1);
     assert_eq!(result.best_direction, None);
+}
+
+#[test]
+fn best_target_role_is_shown_as_written() {
+    let mut document = profile();
+    document.directions = vec![CareerDirection {
+        name: crate::profile::domain::TARGET_ROLES_NAME.into(),
+        roles: vec!["Frontend".into(), "Desenvolvedor Full Stack".into()],
+        ..CareerDirection::default()
+    }];
+    let facts = ProfileFacts::from_document(&document, TODAY);
+    let result = evaluate(&facts, &job(DESCRIPTION), &Weights::default());
+    assert_eq!(
+        result.best_role.as_deref(),
+        Some("Desenvolvedor Full Stack")
+    );
+    // A lista única não vira um "direcionamento" com nota própria.
+    assert!(result.best_direction.is_none());
+    let role = result
+        .criteria
+        .iter()
+        .find(|c| c.key == "role")
+        .expect("role");
+    assert!(role.detail.contains("\"Desenvolvedor Full Stack\""));
 }

@@ -30,6 +30,13 @@ const LINK_ONLY_SITES: &[(&str, &str)] = &[
     ("glassdoor.com.br", "Glassdoor"),
     ("infojobs.com.br", "InfoJobs"),
     ("gupy.io", "Gupy"),
+    // Busca do Google (Google Jobs): robots.txt proíbe /search e os termos
+    // proíbem acesso automatizado contra essas instruções (14/12/2026).
+    ("google.com", "Google"),
+    ("google.com.br", "Google"),
+    // Sem API nem permissão explícita; termos proíbem uso do conteúdo da
+    // plataforma sem consentimento (14/12/2026). Fica como link até decisão.
+    ("trabalhabrasil.com.br", "Trabalha Brasil"),
 ];
 
 #[derive(Debug, Serialize)]
@@ -623,6 +630,8 @@ mod tests {
             "https://www.glassdoor.com.br/job-listing/x",
             "https://www.infojobs.com.br/vaga-x.aspx",
             "https://acme.gupy.io/jobs/1",
+            "https://www.google.com/search?q=vagas&ibp=htl;jobs",
+            "https://www.trabalhabrasil.com.br/vaga-emprego/x",
         ] {
             assert!(
                 link_only_site(&parse_job_url(url).unwrap()).is_some(),

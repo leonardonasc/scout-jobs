@@ -7,6 +7,79 @@ use crate::app_state::AppState;
 
 pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+/// Checksums que valem para uma migration: o do arquivo embutido e os do
+/// mesmo SQL só com fim de linha LF ou CRLF. O sqlx calcula o checksum sobre
+/// os bytes do arquivo; um checkout com `core.autocrlf` (Windows) gerava um
+/// app que recusava bancos e backups feitos por outro build com o mesmo SQL.
+pub(crate) fn equivalent_checksums(migration: &sqlx::migrate::Migration) -> Vec<Vec<u8>> {
+    use sha2::{Digest, Sha384};
+    let lf = migration.sql.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    let mut checksums = vec![migration.checksum.to_vec()];
+    for variant in [lf, crlf] {
+        let checksum = Sha384::digest(variant.as_bytes()).to_vec();
+        if !checksums.contains(&checksum) {
+            checksums.push(checksum);
+        }
+    }
+    checksums
+}
+
+/// Migration conhecida cujo checksum registrado é o do mesmo SQL (só o fim
+/// de linha muda)? `None` quando a versão não existe neste app.
+pub(crate) fn same_migration(version: i64, checksum: &[u8]) -> Option<bool> {
+    MIGRATOR
+        .iter()
+        .find(|migration| {
+            migration.version == version && !migration.migration_type.is_down_migration()
+        })
+        .map(|migration| {
+            equivalent_checksums(migration)
+                .iter()
+                .any(|known| known.as_slice() == checksum)
+        })
+}
+
+/// Troca no histórico do banco o checksum de migrations que diferem só no
+/// fim de linha pelo checksum deste build. Não mexe no schema nem nos dados;
+/// checksum realmente diferente continua sendo recusado pelo sqlx.
+pub(crate) async fn align_line_ending_checksums(
+    database: &sqlx::SqlitePool,
+) -> Result<u64, sqlx::Error> {
+    let has_ledger: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(database)
+    .await?;
+    if !has_ledger {
+        return Ok(0);
+    }
+    let applied: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+            .fetch_all(database)
+            .await?;
+    let mut aligned = 0;
+    for (version, checksum) in applied {
+        let Some(migration) = MIGRATOR.iter().find(|migration| {
+            migration.version == version && !migration.migration_type.is_down_migration()
+        }) else {
+            continue;
+        };
+        if migration.checksum.as_ref() == checksum.as_slice() {
+            continue;
+        }
+        if same_migration(version, &checksum) == Some(true) {
+            aligned += sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+                .bind(migration.checksum.as_ref())
+                .bind(version)
+                .execute(database)
+                .await?
+                .rows_affected();
+        }
+    }
+    Ok(aligned)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum BootstrapError {
     #[error("Não foi possível preparar as pastas de dados do Scout.")]
@@ -97,6 +170,7 @@ async fn initialize_at_with_available_space(
             return Err(BootstrapError::Corrupted);
         }
     }
+    align_line_ending_checksums(&database).await?;
     let migrations_pending = has_pending_migrations(&database).await?;
     if existing_database && migrations_pending {
         backup_before_migration(&database, app_data_dir, available_space_override).await?;
@@ -957,5 +1031,61 @@ mod tests {
                 .extension()
                 .is_some_and(|extension| extension == "db")
         }));
+    }
+
+    /// Banco criado por um build com as migrations em CRLF (mesmo SQL): abre,
+    /// recebe as migrations novas e o histórico fica com os checksums deste
+    /// build. Era o "127.0.0.1"/recuperação depois de instalar por cima.
+    #[tokio::test]
+    async fn database_from_a_crlf_build_opens_and_migrates() {
+        use sha2::{Digest, Sha384};
+        let root = tempfile::tempdir().expect("root");
+        let database_path = root.path().join("database").join("career.db");
+        std::fs::create_dir_all(database_path.parent().expect("dir")).expect("dir");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true)
+                    .foreign_keys(true),
+            )
+            .await
+            .expect("database");
+        let mut older = sqlx::migrate!("./migrations");
+        older.migrations = std::borrow::Cow::Owned(
+            older
+                .migrations
+                .iter()
+                .filter(|migration| migration.version <= 12)
+                .cloned()
+                .collect(),
+        );
+        older.run(&pool).await.expect("apply up to 12");
+        for migration in older.migrations.iter() {
+            let crlf = migration.sql.replace("\r\n", "\n").replace('\n', "\r\n");
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+                .bind(Sha384::digest(crlf.as_bytes()).to_vec())
+                .bind(migration.version)
+                .execute(&pool)
+                .await
+                .expect("crlf ledger");
+        }
+        pool.close().await;
+
+        let state = initialize_at_with_available_space(root.path(), Some(u64::MAX))
+            .await
+            .expect("opens instead of recovery mode");
+        let rows: Vec<(i64, Vec<u8>)> =
+            sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(&state.database)
+                .await
+                .expect("ledger");
+        let expected: Vec<(i64, Vec<u8>)> = MIGRATOR
+            .iter()
+            .map(|migration| (migration.version, migration.checksum.to_vec()))
+            .collect();
+        assert_eq!(rows, expected);
+        state.database.close().await;
     }
 }

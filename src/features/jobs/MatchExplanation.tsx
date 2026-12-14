@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { getIpcErrorMessage, getJobMatch } from "@/lib/tauri";
+import { IncompleteDetails } from "./IncompleteHint";
 import {
   classificationLabel,
+  coverageText,
+  incompleteReasons,
   STATUS_LABELS,
   scoreTone,
   TIER_LABELS,
@@ -44,37 +47,30 @@ export function MatchExplanation({ publicId }: { publicId: string }) {
         </p>
       )}
       {result.incomplete && (
-        <p className="match-warning" role="note">
-          Análise incompleta: {result.incompleteReasons.join("; ")}. Com
-          compatibilidade mínima, ela só aparece se a nota atingir o corte.
-        </p>
-      )}
-      {result.directions.length > 1 && (
-        <div className="match-requirements">
-          <strong>Por direcionamento</strong>
-          <ul>
-            {result.directions.map((direction) => (
-              <li
-                key={direction.name}
-                data-status={
-                  direction.name === result.bestDirection ? "met" : undefined
-                }
-              >
-                <span>
-                  {direction.name}:{" "}
-                  {direction.score === null
-                    ? "sem nota"
-                    : `${direction.score}%`}
-                </span>
-                <small>
-                  {direction.focusHits.length > 0
-                    ? `Foco pedido: ${direction.focusHits.join(", ")}`
-                    : "Nenhuma competência de foco pedida"}
-                </small>
-              </li>
-            ))}
-          </ul>
+        <div className="match-warning incomplete-panel" role="note">
+          <strong>Análise incompleta</strong>
+          <IncompleteDetails
+            reasons={incompleteReasons(
+              result.missingInJob,
+              result.missingInProfile,
+              result.incompleteReasons,
+            )}
+            coverage={coverageText(
+              result.coverage,
+              result.evaluatedCriteria,
+              result.totalCriteria,
+            )}
+          />
+          <p className="incomplete-note">
+            Com compatibilidade mínima, ela só aparece se a nota atingir o
+            corte.
+          </p>
         </div>
+      )}
+      {result.bestRole && (
+        <p className="match-best-role">
+          Cargo-alvo que mais combina: <strong>{result.bestRole}</strong>
+        </p>
       )}
       <ul className="match-criteria">
         {result.criteria.map((criterion) => (

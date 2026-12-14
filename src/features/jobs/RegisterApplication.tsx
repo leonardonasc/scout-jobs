@@ -12,7 +12,14 @@ import { getIpcErrorMessage } from "@/lib/tauri";
  * Registro explícito de candidatura para a vaga. Abrir o link da vaga nunca
  * registra nada; se já existir, leva à candidatura existente.
  */
-export function RegisterApplication({ jobId }: { jobId: string }) {
+export function RegisterApplication({
+  jobId,
+  compact = false,
+}: {
+  jobId: string;
+  /** Só o ícone (o nome fica no title/aria-label). */
+  compact?: boolean;
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const open = (id: string) =>
@@ -39,12 +46,15 @@ export function RegisterApplication({ jobId }: { jobId: string }) {
   return (
     <>
       <Button
-        className="secondary-button"
+        className={compact ? "job-icon-action" : "secondary-button"}
         type="button"
         disabled={register.isPending}
         onClick={() => register.mutate()}
+        title={compact ? "Registrar candidatura" : undefined}
+        aria-label={compact ? "Registrar candidatura" : undefined}
       >
-        <ClipboardCheck size={14} /> Registrar candidatura
+        <ClipboardCheck size={14} aria-hidden="true" />
+        {!compact && " Registrar candidatura"}
       </Button>
       {failed && (
         <span className="inline-error" role="alert">

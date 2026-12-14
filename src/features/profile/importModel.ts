@@ -20,6 +20,8 @@ import {
   joinLines,
   type LanguageForm,
   languageToForm,
+  mergeAchievements,
+  nullToEmpty,
   type ProjectForm,
   projectToForm,
   type SkillForm,
@@ -366,12 +368,17 @@ export function fillExperienceForm(
     ...form,
     employmentType: fillText(form.employmentType, incoming.employmentType),
     location: fillText(form.location, incoming.location),
-    description: fillText(form.description, incoming.description),
     endDate:
       form.isCurrent || incoming.isCurrent
         ? form.endDate
         : fillText(form.endDate, incoming.endDate),
-    achievementsText: mergeLines(form.achievementsText, incoming.achievements),
+    description: fillText(
+      form.description,
+      mergeAchievements(
+        nullToEmpty(incoming.description),
+        incoming.achievements,
+      ),
+    ),
     stacksText: mergeComma(form.stacksText, incoming.stacks),
   };
 }

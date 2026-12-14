@@ -1,12 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import {
+  coverageNote,
   defaultSelection,
   missingProfile,
   selectionSummary,
 } from "./findModel.ts";
 
-const entry = (key, kind, active = false, brazilCoverage = "brazil") => ({
+const entry = (
+  key,
+  kind,
+  active = false,
+  brazilCoverage = "brazil",
+  optIn = false,
+) => ({
   brazilCoverage,
+  optIn,
+  adapter: key.startsWith("gp-") ? "gupy" : "greenhouse",
   key,
   name: key,
   kind,
@@ -30,6 +39,7 @@ const catalog = {
     entry("gh-vtex", "company", false, "mixed"),
     entry("gh-inter", "company"),
     entry("gh-gitlab", "company", false, "global"),
+    entry("gp-compass", "company", false, "brazil", true),
   ],
 };
 
@@ -58,4 +68,10 @@ describe("assistente de fontes", () => {
     expect(missingProfile(catalog)).toBe(false);
     expect(missingProfile({ ...catalog, roles: [] })).toBe(true);
   });
+});
+
+test("Gupy vem desmarcada e com aviso", () => {
+  const gupy = catalog.entries.find((item) => item.key === "gp-compass");
+  expect(defaultSelection(catalog).has("gp-compass")).toBe(false);
+  expect(coverageNote(gupy)).toContain("Sem API oficial");
 });

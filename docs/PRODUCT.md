@@ -9,7 +9,7 @@ Desenvolvedor Full Stack com interesse também em Frontend e Backend. Preferênc
 ## Módulos
 1. Vagas: lista em cards por dia, lidas/não lidas, favoritos, pesquisa e filtros (inclusive compatibilidade mínima), modal de detalhe, arquivamento.
 2. Fontes: catálogo inicial verificado, cadastro URL, detecção e configuração, coleta manual/automática, descoberta e sugestões.
-3. Contexto: perfil principal, direcionamentos, experiências, competências com evidências, projetos, formação, cursos, idiomas e texto livre.
+3. Contexto: perfil principal, cargos-alvo (lista única; antes direcionamentos), experiências, competências com evidências, projetos, formação, cursos, idiomas e texto livre.
 4. Matching: pontuação determinística sem IA, cobertura, elegibilidade, explicação, filtro de compatibilidade mínima (70% padrão), IA complementar sob demanda e radar de estudos.
 5. Currículos: modelos ATS e visuais de uma página, gerados somente sob demanda por vaga, edição, versões, exportação PDF/DOCX, cartas e respostas.
 6. Candidaturas: tabela e Kanban, histórico, agenda, lembretes, estatísticas e exportação .ics.

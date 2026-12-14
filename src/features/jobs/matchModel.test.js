@@ -1,14 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import {
+  activeFilters,
   classificationLabel,
+  coverageText,
   DEFAULT_MIN_SCORE,
   groupJobs,
   hiddenText,
+  incompleteReasons,
   minScoreLabel,
   outsideBrazilText,
   readMinScore,
   readSort,
+  readView,
   scoreTone,
+  workplaceLabel,
 } from "./matchModel.ts";
 
 const storage = (value) => ({ getItem: () => value });
@@ -72,4 +77,85 @@ test("outsideBrazilText explains the Brazil-only filter", () => {
   expect(outsideBrazilText(0)).toBeNull();
   expect(outsideBrazilText(1)).toContain("1 vaga oculta");
   expect(outsideBrazilText(36)).toContain("36 vagas ocultas");
+});
+
+describe("análise incompleta", () => {
+  test("cobertura com contagem de critérios", () => {
+    expect(coverageText(40, 3, 7)).toBe(
+      "Cobertura 40%: 3 de 7 critérios avaliados",
+    );
+    expect(coverageText(10, 1, 1)).toBe(
+      "Cobertura 10%: 1 de 1 critério avaliado",
+    );
+    expect(coverageText(40, null, null)).toBe("Cobertura 40%");
+    expect(coverageText(null, null, null)).toBe(
+      "Compatibilidade ainda não calculada",
+    );
+  });
+
+  test("motivos separados entre vaga e perfil", () => {
+    expect(
+      incompleteReasons(
+        ["A vaga não tem descrição"],
+        ["Você não informou cargos-alvo"],
+      ),
+    ).toEqual({
+      job: ["A vaga não tem descrição"],
+      profile: ["Você não informou cargos-alvo"],
+    });
+  });
+
+  test("resultado antigo usa a lista única", () => {
+    expect(
+      incompleteReasons(undefined, undefined, ["poucos critérios"]),
+    ).toEqual({
+      job: ["poucos critérios"],
+      profile: [],
+    });
+    expect(incompleteReasons([], [])).toEqual({ job: [], profile: [] });
+  });
+});
+
+describe("tela de vagas", () => {
+  test("filtros ativos viram chips", () => {
+    const chips = activeFilters({
+      search: " react ",
+      seniorities: ["junior", "mid"],
+      seniorityLabels: { junior: "Júnior", mid: "Pleno" },
+      workplace: "remote",
+      location: "",
+      minScore: 70,
+    });
+    expect(chips.map((chip) => chip.label)).toEqual([
+      "“react”",
+      "Júnior",
+      "Pleno",
+      "Remoto",
+      "Mínimo 70%",
+    ]);
+    expect(chips[1]).toEqual({
+      key: "seniority",
+      value: "junior",
+      label: "Júnior",
+    });
+    expect(
+      activeFilters({
+        search: "",
+        seniorities: [],
+        seniorityLabels: {},
+        workplace: "",
+        location: " ",
+        minScore: 0,
+      }),
+    ).toEqual([]);
+  });
+
+  test("modalidade e visualização", () => {
+    expect(workplaceLabel("hybrid")).toBe("Híbrido");
+    expect(workplaceLabel("unknown")).toBeNull();
+    expect(workplaceLabel(null)).toBeNull();
+    expect(readView(storage("grid"))).toBe("grid");
+    expect(readView(storage("outra"))).toBe("list");
+    expect(readView(null)).toBe("list");
+  });
 });

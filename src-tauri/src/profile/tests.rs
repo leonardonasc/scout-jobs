@@ -235,9 +235,80 @@ async fn experiences_sync_keeps_ids_and_shares_skill_catalog() {
     assert_eq!(document.experiences[1].role, "Engenheiro");
     assert_eq!(document.experiences[1].visibility, "no_ai");
     assert_eq!(document.experiences[1].stacks, vec!["TypeScript"]);
+    // Conquistas viram linhas da descrição ao salvar.
+    assert!(document.experiences[1].achievements.is_empty());
     assert_eq!(
-        document.experiences[1].achievements,
-        vec!["Reduziu o tempo de build"]
+        document.experiences[1].description.as_deref(),
+        Some("• Reduziu o tempo de build")
+    );
+}
+
+#[tokio::test]
+async fn migration_moves_old_achievements_into_description() {
+    let options = SqliteConnectOptions::new()
+        .filename(":memory:")
+        .foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("memory database");
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations = std::borrow::Cow::Owned(
+        before
+            .migrations
+            .iter()
+            .filter(|migration| migration.version < 15)
+            .cloned()
+            .collect(),
+    );
+    before.run(&pool).await.expect("old migrations");
+    sqlx::query("INSERT INTO profiles (id, revision, created_at, updated_at) VALUES (1, 1, 0, 0)")
+        .execute(&pool)
+        .await
+        .expect("profile");
+    for (company, description, achievements) in [
+        ("Vazia", None, r#"["Entregou o app","Liderou o time"]"#),
+        ("Com texto", Some("Next, React"), r#"["Reduziu custos"]"#),
+        ("Sem conquistas", Some("Só descrição"), "[]"),
+    ] {
+        sqlx::query("INSERT INTO experiences (profile_id, company, role, start_date, end_date, description, achievements_json, sort_order, created_at, updated_at) VALUES (1, ?, 'Dev', '2021-01', '2022-01', ?, ?, 0, 0, 0)")
+            .bind(company)
+            .bind(description)
+            .bind(achievements)
+            .execute(&pool)
+            .await
+            .expect("old row");
+    }
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("new migration");
+    let rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT company, description, achievements_json FROM experiences ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("rows");
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "Vazia".into(),
+                Some("• Entregou o app\n• Liderou o time".into()),
+                "[]".into()
+            ),
+            (
+                "Com texto".into(),
+                Some("Next, React\n• Reduziu custos".into()),
+                "[]".into()
+            ),
+            (
+                "Sem conquistas".into(),
+                Some("Só descrição".into()),
+                "[]".into()
+            ),
+        ]
     );
 }
 
@@ -598,4 +669,79 @@ async fn bundle_saves_every_changed_part_with_one_revision() {
         "empty bundle is rejected"
     );
     state.database.close().await;
+}
+
+#[tokio::test]
+async fn migration_merges_directions_into_one_target_role_list() {
+    let options = SqliteConnectOptions::new()
+        .filename(":memory:")
+        .foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("memory database");
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations = std::borrow::Cow::Owned(
+        before
+            .migrations
+            .iter()
+            .filter(|migration| migration.version < 16)
+            .cloned()
+            .collect(),
+    );
+    before.run(&pool).await.expect("old migrations");
+    sqlx::query("INSERT INTO profiles (id, revision, created_at, updated_at) VALUES (1, 1, 0, 0)")
+        .execute(&pool)
+        .await
+        .expect("profile");
+    for (name, objective, priority, roles, focus, order) in [
+        (
+            "Backend",
+            None,
+            2,
+            r#"["Desenvolvedor Backend","Full Stack"]"#,
+            r#"["Go"]"#,
+            1,
+        ),
+        (
+            "Full Stack",
+            Some("Produto"),
+            1,
+            r#"["Desenvolvedor Full Stack","full stack"]"#,
+            r#"["React","go"]"#,
+            0,
+        ),
+    ] {
+        sqlx::query("INSERT INTO career_directions (profile_id, name, objective, priority, roles_json, focus_skills_json, sort_order, created_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, 0, 0)")
+            .bind(name)
+            .bind(objective)
+            .bind(priority)
+            .bind(roles)
+            .bind(focus)
+            .bind(order)
+            .execute(&pool)
+            .await
+            .expect("direction");
+    }
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("new migration");
+    let document = load(&pool).await;
+    assert_eq!(document.directions.len(), 1);
+    let only = &document.directions[0];
+    assert_eq!(only.name, TARGET_ROLES_NAME);
+    // Cargos e nomes, na ordem dos direcionamentos, sem repetir.
+    assert_eq!(
+        only.roles,
+        vec![
+            "Desenvolvedor Full Stack",
+            "full stack",
+            "Desenvolvedor Backend",
+            "Backend"
+        ]
+    );
+    assert_eq!(only.focus_skills, vec!["React", "go"]);
+    assert_eq!(only.objective.as_deref(), Some("Full Stack: Produto"));
 }

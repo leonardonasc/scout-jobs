@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  addDetectedStacks,
+  addTargetRoles,
   describeField,
   evidenceToForm,
   experienceToForm,
@@ -10,6 +12,10 @@ import {
   formToExperience,
   formToPreferences,
   formToSkill,
+  joinMonthYear,
+  mergeAchievements,
+  missingStacks,
+  monthYearLabel,
   moveItem,
   newEducation,
   newSkill,
@@ -17,9 +23,15 @@ import {
   preferencesToForm,
   rebaseDraft,
   removeAt,
+  roleSuggestions,
   sameDraft,
   splitComma,
   splitLines,
+  splitMonthYear,
+  stackKey,
+  TARGET_ROLES_NAME,
+  targetRolesFromDirections,
+  targetRolesToDirections,
 } from "./model.ts";
 
 describe("profile text helpers", () => {
@@ -91,12 +103,13 @@ describe("form conversion", () => {
       }),
       isCurrent: true,
       stacksText: "React, Rust",
-      achievementsText: "Primeira\nSegunda",
+      description: "• Primeira\n• Segunda",
     };
     const experience = formToExperience(form);
     expect(experience.endDate).toBeNull();
     expect(experience.stacks).toEqual(["React", "Rust"]);
-    expect(experience.achievements).toEqual(["Primeira", "Segunda"]);
+    expect(experience.achievements).toEqual([]);
+    expect(experience.description).toBe("• Primeira\n• Segunda");
     expect(experience.visibility).toBe("no_ai");
   });
 
@@ -186,5 +199,178 @@ describe("rebaseDraft", () => {
     expect(rebaseDraft(current, { name: "Pessoa" }, { name: "Pessoa" })).toBe(
       current,
     );
+  });
+});
+
+describe("stacks detectadas na descrição", () => {
+  test("variações contam como a mesma stack", () => {
+    expect(stackKey("Node.js")).toBe(stackKey("node"));
+    expect(stackKey("Next.js")).toBe(stackKey("nextjs"));
+    expect(stackKey("JS")).not.toBe(stackKey(""));
+  });
+
+  test("Next, React, TypeScript entram sem repetir as da pessoa", () => {
+    const result = addDetectedStacks(
+      "react, Figma",
+      ["Next.js", "React", "TypeScript"],
+      [],
+    );
+    expect(result.stacksText).toBe("react, Figma, Next.js, TypeScript");
+    expect(result.added).toEqual(["Next.js", "TypeScript"]);
+  });
+
+  test("stack removida só volta se a tecnologia for escrita de novo", () => {
+    // A pessoa tirou TypeScript; a descrição continua citando as mesmas.
+    const same = addDetectedStacks(
+      "React",
+      ["React", "TypeScript"],
+      ["React", "TypeScript"],
+    );
+    expect(same.added).toEqual([]);
+    expect(same.stacksText).toBe("React");
+    const more = addDetectedStacks(
+      "React",
+      ["React", "TypeScript", "Docker"],
+      ["React", "TypeScript"],
+    );
+    expect(more.stacksText).toBe("React, Docker");
+  });
+
+  test("detectadas que faltam nas stacks", () => {
+    expect(missingStacks("Node", ["Node.js", "Rust"])).toEqual(["Rust"]);
+  });
+
+  test("conquistas antigas viram linhas da descrição", () => {
+    expect(mergeAchievements("", ["Entrega", " "])).toBe("• Entrega");
+    expect(mergeAchievements("Texto\n", ["A", "B"])).toBe("Texto\n• A\n• B");
+    expect(mergeAchievements("Texto", [])).toBe("Texto");
+  });
+
+  test("leitura das stacks detectadas não marca a seção como alterada", () => {
+    const base = experienceToForm({
+      id: 5,
+      company: "E",
+      role: "Dev",
+      employmentType: null,
+      location: null,
+      startDate: "2022-01",
+      endDate: null,
+      isCurrent: true,
+      description: "React",
+      achievements: [],
+      stacks: [],
+      visibility: "visible",
+    });
+    expect(sameDraft(base, { ...base, detectedStacks: ["React"] })).toBe(true);
+    expect(sameDraft(base, { ...base, stacksText: "React" })).toBe(false);
+  });
+
+  test("experiência antiga com conquistas aparece com descrição", () => {
+    const form = experienceToForm({
+      id: 3,
+      company: "Empresa",
+      role: "Dev",
+      employmentType: null,
+      location: null,
+      startDate: "2022-01",
+      endDate: null,
+      isCurrent: true,
+      description: null,
+      achievements: ["Entrega"],
+      stacks: [],
+      visibility: "visible",
+    });
+    expect(form.description).toBe("• Entrega");
+    expect(formToExperience(form).achievements).toEqual([]);
+  });
+});
+
+describe("datas de cursos: mês e ano ou só o ano", () => {
+  test("rótulo por extenso", () => {
+    expect(monthYearLabel("2023-12")).toBe("dezembro de 2023");
+    expect(monthYearLabel("2023-00")).toBe("2023");
+    expect(monthYearLabel("")).toBe("");
+    expect(monthYearLabel(null)).toBe("");
+  });
+
+  test("separa e junta sem inventar o mês", () => {
+    expect(splitMonthYear("2023-12")).toEqual({ year: "2023", month: "12" });
+    expect(splitMonthYear("2023-00")).toEqual({ year: "2023", month: "" });
+    expect(joinMonthYear("2023", "")).toBe("2023-00");
+    expect(joinMonthYear("2023", "03")).toBe("2023-03");
+    expect(joinMonthYear("", "03")).toBe("");
+    expect(joinMonthYear("23", "03")).toBe("");
+  });
+});
+
+describe("cargos-alvo em lista única", () => {
+  const direction = (name, roles, extra = {}) => ({
+    id: null,
+    name,
+    objective: null,
+    priority: 3,
+    roles,
+    focusSkills: [],
+    ...extra,
+  });
+
+  test("junta cargos e nomes dos direcionamentos antigos sem repetir", () => {
+    const form = targetRolesFromDirections([
+      direction("Full Stack", ["Desenvolvedor Full Stack", "full stack"], {
+        id: 4,
+        focusSkills: ["React"],
+      }),
+      direction("Backend", ["Desenvolvedor Backend"], { objective: "APIs" }),
+    ]);
+    expect(form.id).toBe(4);
+    expect(form.roles).toEqual([
+      "Desenvolvedor Full Stack",
+      "full stack",
+      "Desenvolvedor Backend",
+      "Backend",
+    ]);
+    expect(form.focusSkills).toEqual(["React"]);
+    expect(form.objective).toBe("APIs");
+  });
+
+  test("a lista única não vira um cargo", () => {
+    const form = targetRolesFromDirections([
+      direction(TARGET_ROLES_NAME, ["Frontend"], { id: 1 }),
+    ]);
+    expect(form.roles).toEqual(["Frontend"]);
+    expect(targetRolesToDirections(form)).toEqual([
+      {
+        id: 1,
+        name: TARGET_ROLES_NAME,
+        objective: null,
+        priority: 1,
+        roles: ["Frontend"],
+        focusSkills: [],
+      },
+    ]);
+    expect(targetRolesToDirections({ ...form, roles: [] })).toEqual([]);
+  });
+
+  test("adiciona vários por vírgula e avisa os repetidos", () => {
+    const result = addTargetRoles(
+      ["Frontend"],
+      "frontend, Backend ,  Dev  Júnior",
+    );
+    expect(result.roles).toEqual(["Frontend", "Backend", "Dev Júnior"]);
+    expect(result.repeated).toEqual(["frontend"]);
+    expect(addTargetRoles([], "x".repeat(121)).tooLong).toBe(true);
+  });
+
+  test("sugestões usam o título e os cargos das experiências", () => {
+    const suggestions = roleSuggestions(
+      {
+        basics: { headline: "Desenvolvedor Frontend" },
+        experiences: [{ role: "Dev React" }],
+      },
+      ["desenvolvedor frontend"],
+    );
+    expect(suggestions[0]).toBe("Dev React");
+    expect(suggestions).not.toContain("Desenvolvedor Frontend");
+    expect(suggestions.length).toBeLessThanOrEqual(8);
   });
 });

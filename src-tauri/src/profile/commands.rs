@@ -336,3 +336,20 @@ pub(crate) fn schedule_match_refresh(app: &AppHandle) {
         }
     });
 }
+
+/// Maior texto aceito para detectar tecnologias (a descrição tem até 10 mil).
+const DETECT_MAX_CHARS: usize = 20_000;
+
+/// Tecnologias do dicionário do matching citadas num texto livre (descrição
+/// de experiência). Só lê o texto: não grava nada.
+#[tauri::command]
+pub fn detect_stacks(text: String) -> Result<Vec<String>, ProfileError> {
+    if text.chars().count() > DETECT_MAX_CHARS {
+        return Err(ProfileError::new(
+            "invalid_input",
+            "Texto longo demais para detectar tecnologias.",
+            false,
+        ));
+    }
+    Ok(crate::matching::dictionary::stacks_in_text(&text))
+}

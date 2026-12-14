@@ -5,6 +5,7 @@ import {
   Compass,
   FolderGit2,
   Languages as LanguagesIcon,
+  Link2,
   Plus,
   SlidersHorizontal,
   Sparkles,
@@ -40,11 +41,11 @@ import {
   type ImportPatch,
 } from "./importModel.ts";
 import {
+  addTargetRoles,
   type CertificationForm,
   CONTRACT_OPTIONS,
+  cardStacks,
   certificationToForm,
-  type DirectionForm,
-  directionToForm,
   EDUCATION_KIND_OPTIONS,
   EDUCATION_STATUS_OPTIONS,
   type EducationForm,
@@ -52,7 +53,6 @@ import {
   educationToForm,
   experienceToForm,
   formToCertification,
-  formToDirection,
   formToEducation,
   formToExperience,
   formToLanguage,
@@ -62,9 +62,9 @@ import {
   LANGUAGE_LEVEL_OPTIONS,
   type LanguageForm,
   languageToForm,
+  monthYearLabel,
   moveItem,
   newCertification,
-  newDirection,
   newEducation,
   newExperience,
   newLanguage,
@@ -79,13 +79,21 @@ import {
   rebaseDraft,
   removeAt,
   replaceAt,
+  roleSuggestions,
   SALARY_PERIOD_OPTIONS,
   type SkillForm,
   sameDraft,
+  shortUrl,
   skillToForm,
+  targetRolesFromDirections,
+  targetRolesToDirections,
   toggleValue,
   WORKPLACE_OPTIONS,
 } from "./model.ts";
+import {
+  ExperienceDescriptionAndStacks,
+  MonthYearField,
+} from "./stackFields.tsx";
 
 type SectionProps = {
   document: ProfileDocument;
@@ -472,7 +480,19 @@ type ListSectionProps<F extends { key: string }> = SectionProps & {
   ) => ReactNode;
   footerNote?: string;
   applyPatch?: (items: F[], patch: ImportPatch) => F[];
+  /**
+   * stack: todos abertos; accordion: recolhíveis (novos abrem);
+   * cards: grade de cartões pequenos, edição num diálogo.
+   */
+  layout?: "stack" | "accordion" | "cards";
+  /** Face do cartão (layout cards). */
+  card?: (item: F) => ReactNode;
+  /** Texto pesquisável do item (layout cards). */
+  searchText?: (item: F) => string;
 };
+
+/** A partir de quantos cartões aparece a busca. */
+const CARD_SEARCH_FROM = 7;
 
 function ListSection<F extends { key: string }>({
   document,
@@ -493,6 +513,9 @@ function ListSection<F extends { key: string }>({
   footerNote,
   patch,
   applyPatch,
+  layout = "stack",
+  card,
+  searchText,
 }: ListSectionProps<F>) {
   const { draft, setDraft, dirty, reset, discard } = useDraft(() =>
     fromDocument(document),
@@ -500,6 +523,57 @@ function ListSection<F extends { key: string }>({
   useImportPatch(patch, (next) => {
     if (applyPatch) setDraft((items) => applyPatch(items, next));
   });
+  // Itens abertos (accordion) ou o item em edição (cards), pela chave.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [editing, setEditing] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const searchId = useId();
+  const setOpen = (key: string, open: boolean) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  const needle = foldKey(query);
+  const visible = (item: F) =>
+    needle === "" || !searchText || foldKey(searchText(item)).includes(needle);
+  const frame = (item: F, index: number) => (
+    <ItemFrame
+      key={item.key}
+      title={`${itemLabel} ${index + 1}`}
+      subtitle={subtitle(item)}
+      index={index}
+      count={draft.length}
+      onMove={(delta) => setDraft((items) => moveItem(items, index, delta))}
+      onRemove={() => {
+        if (editing === item.key) setEditing(null);
+        setDraft((items) => removeAt(items, index));
+      }}
+      open={layout === "accordion" ? expanded.has(item.key) : undefined}
+      onToggle={
+        layout === "accordion" ? (open) => setOpen(item.key, open) : undefined
+      }
+    >
+      {renderItem(
+        item,
+        (patch) =>
+          setDraft((items) =>
+            replaceAt(items, index, { ...items[index], ...patch }),
+          ),
+        index,
+      )}
+    </ItemFrame>
+  );
+  function addItem() {
+    const item = newItem();
+    setDraft((items) => [...items, item]);
+    if (layout === "accordion") setOpen(item.key, true);
+    if (layout === "cards") {
+      setQuery("");
+      setEditing(item.key);
+    }
+  }
   return (
     <SectionCard
       id={id}
@@ -517,32 +591,62 @@ function ListSection<F extends { key: string }>({
       }}
     >
       {draft.length === 0 && <p className="profile-empty">{emptyText}</p>}
-      {draft.map((item, index) => (
-        <ItemFrame
-          key={item.key}
-          title={`${itemLabel} ${index + 1}`}
-          subtitle={subtitle(item)}
-          index={index}
-          count={draft.length}
-          onMove={(delta) => setDraft((items) => moveItem(items, index, delta))}
-          onRemove={() => setDraft((items) => removeAt(items, index))}
-        >
-          {renderItem(
-            item,
-            (patch) =>
-              setDraft((items) =>
-                replaceAt(items, index, { ...items[index], ...patch }),
-              ),
-            index,
+      {layout === "cards" ? (
+        <>
+          {draft.length >= CARD_SEARCH_FROM && (
+            <div className="profile-card-search wide">
+              <label className="sr-only" htmlFor={searchId}>
+                Buscar em {title}
+              </label>
+              <input
+                id={searchId}
+                type="search"
+                className="profile-card-search-input"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Buscar por nome ou stack"
+                maxLength={60}
+                autoComplete="off"
+              />
+            </div>
           )}
-        </ItemFrame>
-      ))}
+          <ul className="profile-card-grid wide" aria-label={title}>
+            {draft.map((item, index) =>
+              visible(item) ? (
+                <li key={item.key} className="profile-mini-card">
+                  {card?.(item)}
+                  <button
+                    type="button"
+                    className="profile-mini-card-edit"
+                    onClick={() => setEditing(item.key)}
+                    aria-label={`Editar ${subtitle(item) || `${itemLabel} ${index + 1}`}`}
+                  >
+                    Editar
+                  </button>
+                </li>
+              ) : null,
+            )}
+          </ul>
+          {needle !== "" && !draft.some(visible) && (
+            <p className="profile-empty">Nada encontrado para “{query}”.</p>
+          )}
+          {draft.map((item, index) => (
+            <ItemDialog
+              key={item.key}
+              open={editing === item.key}
+              title={subtitle(item) || `${itemLabel} ${index + 1}`}
+              onClose={() => setEditing(null)}
+              onInvalid={() => setEditing(item.key)}
+            >
+              {frame(item, index)}
+            </ItemDialog>
+          ))}
+        </>
+      ) : (
+        draft.map(frame)
+      )}
       <div className="profile-add-row">
-        <Button
-          className="secondary-button"
-          type="button"
-          onClick={() => setDraft((items) => [...items, newItem()])}
-        >
+        <Button className="secondary-button" type="button" onClick={addItem}>
           <Plus size={14} />
           {addLabel}
         </Button>
@@ -551,69 +655,193 @@ function ListSection<F extends { key: string }>({
   );
 }
 
-export function DirectionsSection(props: SectionProps) {
+/**
+ * Diálogo modal (nativo) de edição de um item. Fica sempre montado para a
+ * validação do formulário alcançar os campos; um campo inválido o abre.
+ */
+function ItemDialog({
+  open,
+  title,
+  onClose,
+  onInvalid,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  onInvalid: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
   return (
-    <ListSection<DirectionForm>
-      {...props}
+    <dialog
+      ref={ref}
+      className="profile-item-dialog"
+      aria-labelledby={headingId}
+      onClose={onClose}
+      onInvalidCapture={open ? undefined : onInvalid}
+    >
+      <div className="profile-item-dialog-body">
+        <div className="profile-item-dialog-heading">
+          <h3 id={headingId}>{title}</h3>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Fechar"
+            title="Fechar (as alterações ficam salvas)"
+          >
+            <X size={14} />
+          </button>
+        </div>
+        {children}
+        <div className="profile-item-dialog-footer">
+          <Button className="secondary-button" type="button" onClick={onClose}>
+            Concluir
+          </Button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+/** Cargos-alvo: um quadro só, como Competências (antes "direcionamentos"). */
+export function DirectionsSection({ document, save, locked }: SectionProps) {
+  const { draft, setDraft, dirty, reset, discard } = useDraft(() =>
+    targetRolesFromDirections(document.directions),
+  );
+  const inputId = useId();
+  const [text, setText] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const suggestions = roleSuggestions(document, draft.roles);
+
+  function add(value: string) {
+    const result = addTargetRoles(draft.roles, value);
+    if (result.tooLong) {
+      setMessage("Cada cargo pode ter até 120 caracteres.");
+      return;
+    }
+    if (result.roles.length > 60) {
+      setMessage("Use até 60 cargos-alvo.");
+      return;
+    }
+    setDraft((current) => ({ ...current, roles: result.roles }));
+    setText("");
+    setMessage(
+      result.repeated.length > 0
+        ? `Já está na lista: ${result.repeated.join(", ")}.`
+        : null,
+    );
+  }
+
+  return (
+    <SectionCard
       id="profile-directions"
-      title="Direcionamentos e cargos-alvo"
-      description="Objetivos de carreira; cada direcionamento orienta o matching."
+      title="Cargos-alvo"
+      description="Os cargos que você procura. Orientam a busca de vagas e a compatibilidade."
       icon={<Compass size={16} />}
-      itemLabel="Direcionamento"
-      addLabel="Adicionar direcionamento"
-      emptyText="Nenhum direcionamento. Ex.: Full Stack, Frontend, Backend."
-      fromDocument={(document) => document.directions.map(directionToForm)}
-      toWrite={(items) => ({
-        kind: "section",
-        section: { kind: "directions", items: items.map(formToDirection) },
-      })}
-      newItem={newDirection}
-      subtitle={(item) => item.name}
-      renderItem={(item, update) => (
-        <>
-          <TextField
-            label="Nome"
-            value={item.name}
-            onChange={(name) => update({ name })}
-            required
-          />
-          <SelectField
-            label="Prioridade"
-            value={String(item.priority)}
-            onChange={(value) => update({ priority: Number(value) })}
-            options={[
-              { value: "1", label: "1 · mais alta" },
-              { value: "2", label: "2" },
-              { value: "3", label: "3" },
-              { value: "4", label: "4" },
-              { value: "5", label: "5 · mais baixa" },
-            ]}
-          />
-          <TextField
-            label="Cargos-alvo (vírgula)"
-            value={item.rolesText}
-            onChange={(rolesText) => update({ rolesText })}
-            maxLength={1900}
-            required
-            wide
-            placeholder="Desenvolvedor Full Stack, Software Engineer"
-          />
-          <TextField
-            label="Competências em foco (vírgula)"
-            value={item.focusSkillsText}
-            onChange={(focusSkillsText) => update({ focusSkillsText })}
-            maxLength={3700}
-            wide
-          />
-          <TextAreaField
-            label="Objetivo"
-            value={item.objective}
-            onChange={(objective) => update({ objective })}
-            rows={2}
-          />
-        </>
+      dirty={dirty}
+      locked={locked}
+      onDiscard={() => {
+        setMessage(null);
+        discard();
+      }}
+      onSubmit={async () => {
+        const sent = draft;
+        const result = await save({
+          kind: "section",
+          section: {
+            kind: "directions",
+            items: targetRolesToDirections(sent),
+          },
+        });
+        reset(targetRolesFromDirections(result.directions), sent);
+      }}
+    >
+      <div className="skill-entry wide">
+        <label className="sr-only" htmlFor={inputId}>
+          Novo cargo-alvo
+        </label>
+        <input
+          id={inputId}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              add(text);
+            }
+          }}
+          placeholder="Ex.: Desenvolvedor Full Stack, Frontend"
+          maxLength={600}
+          autoComplete="off"
+          aria-describedby={`${inputId}-hint`}
+        />
+        <Button
+          className="secondary-button"
+          type="button"
+          onClick={() => add(text)}
+          disabled={text.trim() === ""}
+        >
+          <Plus size={14} />
+          Adicionar
+        </Button>
+      </div>
+      <p className="skill-hint wide" id={`${inputId}-hint`} aria-live="polite">
+        {message ?? "Enter adiciona. Separe por vírgula para adicionar vários."}
+      </p>
+      {draft.roles.length === 0 ? (
+        <p className="profile-empty">
+          Nenhum cargo-alvo. Sem eles, a busca usa o título do seu perfil.
+        </p>
+      ) : (
+        <ul className="skill-chips wide" aria-label="Cargos-alvo">
+          {draft.roles.map((role) => (
+            <li key={role} className="skill-chip">
+              <span>{role}</span>
+              <button
+                type="button"
+                aria-label={`Remover ${role}`}
+                onClick={() =>
+                  setDraft((current) => ({
+                    ...current,
+                    roles: current.roles.filter((item) => item !== role),
+                  }))
+                }
+              >
+                <X size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
-    />
+      {suggestions.length > 0 && (
+        <div className="role-suggestions wide">
+          <span>Sugestões:</span>
+          {suggestions.map((role) => (
+            <button
+              key={role}
+              type="button"
+              className="suggestion-chip"
+              onClick={() => add(role)}
+            >
+              <Plus size={11} aria-hidden="true" />
+              {role}
+            </button>
+          ))}
+        </div>
+      )}
+    </SectionCard>
   );
 }
 
@@ -635,6 +863,7 @@ export function ExperiencesSection(props: SectionProps) {
       })}
       newItem={newExperience}
       applyPatch={applyExperiencePatch}
+      layout="accordion"
       subtitle={(item) => [item.role, item.company].filter(Boolean).join(" · ")}
       footerNote="Experiências usadas como evidência de competência não podem ser removidas antes de remover a evidência."
       renderItem={(item, update) => (
@@ -694,29 +923,42 @@ export function ExperiencesSection(props: SectionProps) {
             value={item.visibility}
             onChange={(visibility) => update({ visibility })}
           />
-          <TextAreaField
-            label="Descrição"
-            value={item.description}
-            onChange={(description) => update({ description })}
-          />
-          <TextAreaField
-            label="Conquistas (uma por linha)"
-            value={item.achievementsText}
-            onChange={(achievementsText) => update({ achievementsText })}
-            maxLength={6200}
-            rows={3}
-          />
-          <TextField
-            label="Stacks usadas (vírgula)"
-            value={item.stacksText}
-            onChange={(stacksText) => update({ stacksText })}
-            maxLength={2500}
-            wide
-            placeholder="React, TypeScript, Rust, PostgreSQL"
-          />
+          <ExperienceDescriptionAndStacks item={item} update={update} />
         </>
       )}
     />
+  );
+}
+
+function ProjectCardFace({ item }: { item: ProjectForm }) {
+  const stacks = cardStacks(item.stacksText);
+  const link = shortUrl(item.repoUrl || item.demoUrl);
+  const kind = PROJECT_KIND_OPTIONS.find(
+    (option) => option.value === item.kind,
+  );
+  return (
+    <div className="profile-mini-card-face">
+      <strong className="profile-mini-card-name">
+        {item.name.trim() || "Projeto sem nome"}
+      </strong>
+      {kind && <small className="profile-mini-card-kind">{kind.label}</small>}
+      {stacks.shown.length > 0 && (
+        <ul className="mini-chips" aria-label="Stacks">
+          {stacks.shown.map((stack) => (
+            <li key={stack} className="mini-chip">
+              {stack}
+            </li>
+          ))}
+          {stacks.more > 0 && <li className="mini-chip">+{stacks.more}</li>}
+        </ul>
+      )}
+      {link && (
+        <span className="mini-card-link" title={item.repoUrl || item.demoUrl}>
+          <Link2 size={11} aria-hidden="true" />
+          {link}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -739,6 +981,9 @@ export function ProjectsSection(props: SectionProps) {
       newItem={newProject}
       applyPatch={applyProjectPatch}
       subtitle={(item) => item.name}
+      layout="cards"
+      searchText={(item) => `${item.name} ${item.stacksText}`}
+      card={(item) => <ProjectCardFace item={item} />}
       renderItem={(item, update) => (
         <>
           <TextField
@@ -829,7 +1074,9 @@ export function EducationSection(props: SectionProps) {
       newItem={newEducation}
       applyPatch={applyEducationPatch}
       subtitle={(item) =>
-        [item.course, item.institution].filter(Boolean).join(" · ")
+        [item.course, item.institution, monthYearLabel(item.endDate)]
+          .filter(Boolean)
+          .join(" · ")
       }
       renderItem={(item, update) => (
         <>
@@ -857,15 +1104,13 @@ export function EducationSection(props: SectionProps) {
             onChange={(course) => update({ course })}
             required
           />
-          <TextField
+          <MonthYearField
             label="Início"
-            type="month"
             value={item.startDate}
             onChange={(startDate) => update({ startDate })}
           />
-          <TextField
-            label="Fim (ou previsão)"
-            type="month"
+          <MonthYearField
+            label="Conclusão (ou previsão)"
             value={item.endDate}
             onChange={(endDate) => update({ endDate })}
           />
@@ -902,7 +1147,9 @@ export function CertificationsSection(props: SectionProps) {
       })}
       newItem={newCertification}
       applyPatch={applyCertificationPatch}
-      subtitle={(item) => item.title}
+      subtitle={(item) =>
+        [item.title, monthYearLabel(item.issuedAt)].filter(Boolean).join(" · ")
+      }
       renderItem={(item, update) => (
         <>
           <TextField
@@ -916,9 +1163,8 @@ export function CertificationsSection(props: SectionProps) {
             value={item.issuer}
             onChange={(issuer) => update({ issuer })}
           />
-          <TextField
+          <MonthYearField
             label="Emissão"
-            type="month"
             value={item.issuedAt}
             onChange={(issuedAt) => update({ issuedAt })}
           />

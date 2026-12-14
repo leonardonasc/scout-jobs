@@ -316,3 +316,89 @@ Pedido do usuário: "quero só específico e estrito do Brasil por enquanto".
   - `global` (Himalayas, Remotive, Jobicy, Remote OK, GitLab): não vem marcada e mostra aviso.
   - `mixed` (VTEX, Wellhub, EBANX, CI&T, QuintoAndar): mostra aviso de que só as vagas do Brasil aparecem.
   - As fontes globais continuam no catálogo para quem desligar o filtro; nenhuma fonte já ativa foi desligada.
+
+## Registro — Gupy, Indeed, Google Jobs, Glassdoor e Trabalha Brasil (14/12/2026)
+Pedido do usuário: adicionar vagas desses sites. Regra do projeto: só fonte gratuita, com API ou feed oficial, ou leitura permitida pelos termos e pelo robots.txt; sem scraping proibido e sem serviço pago (Apify etc.). Fontes primárias lidas em 14/12/2026:
+
+| Site | Automático? | Motivo e evidência |
+|---|---|---|
+| Gupy | Não (só link) | A API oficial exige token: "The Gupy API is available to customers on the Premium and Enterprise plans" (developers.gupy.io/reference/authentication), e o token é da empresa contratante. Não há endpoint público documentado. Os termos de uso não foram encontrados (gupy.io/termos-de-uso → 404). Os robots.txt de portal.gupy.io e de páginas de empresa (ex.: ciandt.gupy.io) não bloqueiam vagas, mas robots.txt não é autorização. **Decisão pendente do usuário:** ler as páginas públicas de carreira de empresas brasileiras na Gupy. |
+| Indeed | Não (só link) | robots.txt (br.indeed.com) tem "Disallow: /viewjob" e "Disallow: /rc/" para qualquer robô. Os termos limitam o uso a "personal, non-commercial purpose of seeking employment". Não foi encontrada API pública gratuita de busca: docs.indeed.com devolveu 403. |
+| Google Jobs | Não (só link) | google.com/robots.txt tem "Disallow: /search", e os termos proíbem "using automated means to access content ... in violation of the machine-readable instructions". A Custom Search JSON API "is closed to new customers". Cloud Talent Solution serve para indexar vagas próprias, não para buscar as de terceiros. |
+| Glassdoor | Não (só link) | robots.txt (glassdoor.com.br) bloqueia "/jobview/", "/search/" e "/job-listing/details.htm" para qualquer robô. Os termos e a página de API devolveram 403; não há API pública confirmada. |
+| Trabalha Brasil | Não (só link, por ora) | Não tem API nem RSS. O robots.txt não bloqueia /vagas-de-emprego para robôs genéricos, mas bloqueia robôs de IA e de scraping ("BOTS DE TREINAMENTO DE IA E SCRAPING (Bloqueados para proteger dados)"). Os termos (26/03/2025) proíbem "qualquer tipo de uso ou reprodução, comercial ou não, do conteúdo" da plataforma sem consentimento; o conteúdo do usuário fica de fora dessa cláusula. Não há permissão clara. |
+
+Em todos, a importação manual continua: colar o texto da vaga, ou o link, que fica guardado só como link (`LINK_ONLY_SITES` em `manual_import.rs`, agora com Google e Trabalha Brasil). A busca no navegador fica com a pessoa.
+
+## Registro — Gupy: páginas públicas de uma lista curta de empresas (14/12/2026)
+- **Decisão do usuário:** no card "Ler páginas públicas de empresas na Gupy, mesmo sem permissão escrita?", ele escolheu "Ler uma lista curta de empresas".
+- **Risco aceito:**
+  - A Gupy não tem API pública gratuita; a API oficial é paga e só para empresas clientes.
+  - Os termos de uso não foram encontrados (gupy.io/termos-de-uso dá 404).
+  - O robots.txt dos subdomínios não proíbe a listagem, mas não há autorização escrita, e a Gupy pode mudar a página ou bloquear a qualquer momento.
+- **Empresas:** 7, validadas por requisição real em 14/12/2026, todas com página pública com vagas e robots.txt sem bloqueio.
+  - Stefanini (192 vagas), Compass UOL (11), Softplan (5), Zenvia (3), Sicredi (805), Localiza&Co (779) e Globo (16).
+  - Ficaram de fora as testadas sem página na Gupy (404): ciandt, totvs, zup, picpay, olist, dbserver, neoway, sinqia, locaweb, contaazul, rdstation, movile, ifood, senior, sankhya, cwi, dti, ilegra, involves, matera, luizalabs, magalu, btgpactual, unimed, natura, bry.
+  - Também ficou de fora a Conductor, que tem página na Gupy mas nenhuma vaga aberta.
+- **O que é lido**, só de `https://{empresa}.gupy.io`:
+  - `/robots.txt`, conferido a cada coleta (proibiu `/`, não coleta; proibiu `/jobs`, não abre detalhes);
+  - `/`, a listagem pública, usando o JSON que a própria página embute (`__NEXT_DATA__`): id, título, cidade, UF, país e modalidade;
+  - `/jobs/{id}`, o detalhe com descrição, responsabilidades, requisitos e data. Só para vagas do Brasil cujo título bate com os cargos do perfil, no máximo 5 por empresa a cada coleta.
+  - Os caminhos ficam numa allowlist no código. Nada de login, candidatura, `/candidates` ou `/companies`, nem endpoints internos.
+- **Ritmo:**
+  - uma requisição por vez para toda a Gupy (as empresas entram em fila) e 8 s entre requisições;
+  - cada empresa a cada 6 horas, com no máximo 7 requisições por coleta;
+  - com as 7 empresas ligadas, são até cerca de 49 requisições a cada 6 horas (cerca de 8 por hora);
+  - descrições já lidas ficam em cache enquanto o app está aberto;
+  - 429 ou 403 encerram a coleta sem nova tentativa e pausam todas as empresas da Gupy por 12 horas.
+- **Não implementado:** ETag/If-Modified-Since. A listagem da Gupy responde `Cache-Control: private, no-store`, e o cliente HTTP do app ainda não guarda validadores. O cache de descrições cobre a maior parte do ganho.
+- **Identificação:** o User-Agent é `Scout/<versão> (app local de busca de vagas; +https://github.com/leonardonasc/scout-jobs)`. Vale para todas as fontes.
+- **Atribuição:** cada vaga guarda o link `https://{empresa}.gupy.io/jobs/{id}` e aparece com a fonte "Empresa (Gupy)".
+- **Filtros:** cargos do perfil, "Somente Brasil" (vagas de outro país ficam com o país no local e são classificadas como de fora) e o resto da coleta, como as outras fontes.
+- **No assistente:** as 7 empresas vêm desmarcadas (`optIn`), com o aviso "Sem API oficial…" e os termos "Gupy (páginas públicas de empresas) — sem API oficial".
+- **Como desligar:**
+  - `collectors_gupy::ENABLED = false` tira as empresas do catálogo e recusa a coleta;
+  - remover uma entrada de `catalog/sources.json` tira uma empresa;
+  - a pessoa pode pausar cada fonte na tela Fontes.
+- **Importação manual:** um link `gupy.io` colado na importação manual continua guardado só como link.
+- **Migration** `0014_gupy_sources.sql`: amplia o CHECK de `job_sources.adapter` com `gupy`, pelo mesmo procedimento da 0011.
+
+## Ajustes no perfil e na lista de vagas (14/12/2026)
+
+Pedido da pessoa testando o app instalado.
+
+- **Experiência: "Conquistas" virou "Descrição".**
+  - A tela tem só a descrição (texto livre, várias linhas, até 10 mil caracteres).
+  - Conquistas antigas entram no fim da descrição, uma por linha com "• ", sem perda (migration 0015 para o banco; o backend repete a junção ao salvar, para backups e JSON antigos).
+  - Currículo, cartas e matching passam a usar a descrição. A importação de currículo põe os itens com marcador na descrição.
+- **Stacks detectadas na descrição.**
+  - Usa o dicionário do matching (comando `detect_stacks`, só leitura), com as variações dele ("Node" → Node.js). "Next" sozinho vira Next.js só quando o texto também cita React, TypeScript, JavaScript ou Node.
+  - Ao digitar, entram só as tecnologias que passaram a aparecer na descrição e ainda não estão nas stacks; nada é apagado nem repetido. Uma stack removida pela pessoa só volta se ela escrever a tecnologia de novo.
+  - Ao abrir uma experiência já salva, nada muda sozinho: as detectadas que faltam aparecem como sugestão ("A descrição cita X. Adicionar às stacks").
+  - A importação de currículo já traz as stacks detectadas. As stacks viraram chips (Enter adiciona, × remove); as detectadas têm borda tracejada e um aviso discreto.
+- **Datas de cursos e certificações: mês e ano, ou só o ano.**
+  - Tela com mês opcional ("Só o ano") e ano; a lista mostra "dezembro de 2023" ou "2023".
+  - Só o ano é gravado como `AAAA-00`; o mês nunca é inventado. Antes, um ano sozinho virava janeiro (início) ou dezembro (fim) com aviso de estimativa; em formação isso deixou de acontecer.
+  - A importação lê 12/2023, dez/2023, Dec 2023, "dezembro de 2023", 2023 e "concluído em 2023".
+- **"Análise incompleta" explica o motivo** ao passar o mouse ou focar, separando vaga e perfil, com a cobertura e o link para Meu contexto (detalhes em MATCHING.md).
+- **GitHub: projetos sem descrição.** A importação traz nome, link, linguagens e tópicos (como stacks); a descrição do repositório não é lida. Projetos já salvos não mudam.
+
+
+## Migrations sempre em LF (14/12/2026)
+
+- **Causa do problema:** o sqlx grava no banco o checksum dos bytes de cada migration. Um build feito num checkout do Windows com `core.autocrlf` (arquivos em CRLF) embutia checksums diferentes dos de um build com LF, com o mesmo SQL. Instalado por cima, o app abria em modo de recuperação ("checksum diferente") e recusava backups do build anterior ("histórico de versões não compatível").
+- **Regra:** `.gitattributes` força `*.sql` em LF em qualquer checkout. Migration aplicada continua imutável.
+- **Tolerância:** ao abrir o banco e ao importar um backup, um checksum que só difere no fim de linha (LF/CRLF do mesmo SQL) é aceito, e o histórico é alinhado ao do build atual. O schema e os dados não mudam. SQL realmente diferente continua recusado.
+- **Mensagens:**
+  - Backup mais novo informa a versão dos dados do arquivo e a do app.
+  - Migration alterada informa qual etapa difere.
+
+## Cargos-alvo, tela de Vagas e projetos compactos (14/12/2026)
+
+Pedido do usuário: "Direcionamentos e cargos-alvo tá muito confuso", tela de Vagas melhor e projetos ocupando menos espaço.
+
+- **Cargos-alvo em lista única.** A tela de direcionamentos (nome, prioridade, cargos, competências em foco e objetivo) virou um quadro como o de Competências: Enter ou Adicionar, vários por vírgula, sem repetir, chips removíveis e sugestões (título do perfil, cargos das experiências e alguns comuns). Os dados antigos são juntados pela migration 0016, sem perder cargos (DATABASE.md). Objetivo e competências em foco ficam guardados, mas fora da tela. A busca de vagas continua lendo os cargos do direcionamento. Importar currículo ou GitHub não cria cargos sozinho: os cargos das experiências aceitas aparecem como sugestão.
+- **Matching v4.** O critério Cargo guarda o cargo-alvo que mais combina (`bestRole`). A nota "por direcionamento" saiu da tela (MATCHING.md).
+- **Vagas.** Uma barra só para pesquisa, ordenação e lista/grade, com os filtros compactos (Somente Brasil, senioridade, modalidade, mínimo de %, local) e os filtros ativos como chips removíveis. Cartão compacto com a nota em destaque, selos, fonte e data, e ações em ícones (abrir, currículo, candidatura). A visualização escolhida fica no armazenamento local. Favoritar e ocultar vagas não existem no backend e não foram criados aqui.
+- **Projetos e experiências.** Projetos viram cartões pequenos (nome, tipo, até 4 stacks, link curto, que não é clicável porque links externos só abrem pelo backend). Editar abre um diálogo modal nativo, e há busca a partir de 7 projetos. Experiências ficam recolhíveis (as novas abrem). Os campos continuam montados para a validação do formulário: um campo inválido abre o item ou o diálogo. O autosave global não mudou.
+

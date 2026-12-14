@@ -8,6 +8,7 @@ mod catalog;
 mod collection_commands;
 pub mod collectors;
 pub mod collectors_api;
+mod collectors_gupy;
 mod commands;
 mod data_transfer;
 pub mod http_client;
@@ -152,6 +153,7 @@ pub fn run() -> Result<(), tauri::Error> {
             profile::commands::save_job_preferences,
             profile::commands::save_profile_section,
             profile::commands::save_profile_bundle,
+            profile::commands::detect_stacks,
             profile::import_commands::parse_resume_import,
             profile::import_commands::fetch_github_import,
             data_transfer::export_data,

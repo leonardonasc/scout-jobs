@@ -30,10 +30,10 @@ fn profile() -> ProfileDocument {
                 role: "Desenvolvedora".into(),
                 start_date: "2022-01".into(),
                 is_current: true,
-                achievements: vec![
-                    "Organizou o processo de deploy".into(),
-                    "Criou APIs em Node.js com PostgreSQL".into(),
-                ],
+                description: Some(
+                    "• Organizou o processo de deploy\n• Criou APIs em Node.js com PostgreSQL"
+                        .into(),
+                ),
                 stacks: vec!["Node.js".into(), "React".into()],
                 visibility: "visible".into(),
                 ..Experience::default()
@@ -44,7 +44,7 @@ fn profile() -> ProfileDocument {
                 role: "Consultora".into(),
                 start_date: "2020-01".into(),
                 end_date: Some("2021-12".into()),
-                achievements: vec!["Projeto confidencial".into()],
+                description: Some("Projeto confidencial".into()),
                 visibility: "private".into(),
                 ..Experience::default()
             },

@@ -314,10 +314,106 @@ async fn backup_from_newer_schema_is_refused() {
         },
         Some(&bytes),
     );
-    assert!(matches!(
-        stage_import(&state, &file).await,
-        Err(TransferError::NewerVersion)
-    ));
+    let error = stage_import(&state, &file).await;
+    assert!(
+        matches!(error, Err(TransferError::NewerSchema { backup: 9999, app }) if app >= 15),
+        "{error:?}"
+    );
+    // A mensagem diz a versão do arquivo e a do app.
+    let message = error.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(message.contains("9999") && message.contains("mais nova"));
+    state.database.close().await;
+}
+
+/// Troca o banco de um backup exportado por `edit` aplicado numa cópia.
+async fn backup_with_ledger(
+    state: &AppState,
+    dir: &Path,
+    name: &str,
+    edit: &str,
+) -> std::path::PathBuf {
+    let file = dir.join(format!("{name}.scoutbackup"));
+    export_to(state, &file).await.expect("export");
+    let db = dir.join(format!("{name}.db"));
+    sqlx::query("VACUUM INTO ?")
+        .bind(db.to_string_lossy().as_ref())
+        .execute(&state.database)
+        .await
+        .expect("copy");
+    let pool = open(&db).await;
+    let migrations: Vec<(i64, String)> = bootstrap::MIGRATOR
+        .iter()
+        .map(|migration| (migration.version, migration.sql.to_string()))
+        .collect();
+    for (version, sql) in migrations {
+        let checksum: Vec<u8> = match edit {
+            // Outro build com o mesmo SQL em CRLF (checkout com autocrlf).
+            "crlf" => {
+                use sha2::{Digest, Sha384};
+                let crlf = sql.replace("\r\n", "\n").replace('\n', "\r\n");
+                Sha384::digest(crlf.as_bytes()).to_vec()
+            }
+            // SQL realmente diferente na migration 4.
+            _ if version == 4 => vec![1, 2, 3],
+            _ => continue,
+        };
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+            .bind(checksum)
+            .bind(version)
+            .execute(&pool)
+            .await
+            .expect("ledger");
+    }
+    pool.close().await;
+    let bytes = std::fs::read(&db).expect("db bytes");
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let size = bytes.len() as u64;
+    rewrite_archive(
+        &file,
+        move |manifest| {
+            manifest["database"]["sha256"] = digest.clone().into();
+            manifest["database"]["bytes"] = size.into();
+        },
+        Some(&bytes),
+    );
+    file
+}
+
+/// Backup de um build cujas migrations tinham fim de linha CRLF (mesmo SQL):
+/// antes era recusado como "histórico não compatível"; agora importa.
+#[tokio::test]
+async fn backup_from_a_build_with_crlf_migrations_is_accepted() {
+    let root = tempfile::tempdir().expect("root");
+    let outside = tempfile::tempdir().expect("outside");
+    let state = start(root.path()).await;
+    seed(&state, "Pessoa Exemplo", &["Inglês"]).await;
+    let file = backup_with_ledger(&state, outside.path(), "crlf", "crlf").await;
+    let summary = stage_import(&state, &file)
+        .await
+        .expect("crlf backup accepted");
+    assert_eq!(
+        summary.incoming.profile_name.as_deref(),
+        Some("Pessoa Exemplo")
+    );
+    apply_import(&state, &summary.token).await.expect("restore");
+    state.database.close().await;
+}
+
+/// Migration com SQL diferente continua recusada, dizendo qual etapa.
+#[tokio::test]
+async fn backup_with_a_changed_migration_is_refused() {
+    let root = tempfile::tempdir().expect("root");
+    let outside = tempfile::tempdir().expect("outside");
+    let state = start(root.path()).await;
+    let file = backup_with_ledger(&state, outside.path(), "alterado", "changed").await;
+    let error = stage_import(&state, &file).await;
+    assert!(
+        matches!(
+            error,
+            Err(TransferError::ChangedMigration { version: 4, .. })
+        ),
+        "{error:?}"
+    );
     state.database.close().await;
 }
 

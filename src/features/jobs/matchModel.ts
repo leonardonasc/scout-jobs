@@ -102,3 +102,108 @@ export function hiddenText(hidden: number, incomplete: number): string | null {
     incomplete > 0 ? ` (${incomplete} com análise incompleta ou sem nota)` : "";
   return `${jobs} pela compatibilidade mínima${detail}.`;
 }
+
+/** "Cobertura 40%: 3 de 7 critérios avaliados" (sem contagem, só o %). */
+export function coverageText(
+  coverage: number | null,
+  evaluated: number | null | undefined,
+  total: number | null | undefined,
+): string {
+  if (coverage === null) return "Compatibilidade ainda não calculada";
+  const base = `Cobertura ${coverage}%`;
+  if (evaluated == null || total == null || total === 0) return base;
+  return `${base}: ${evaluated} de ${total} ${
+    total === 1 ? "critério avaliado" : "critérios avaliados"
+  }`;
+}
+
+export type IncompleteReasons = {
+  job: string[];
+  profile: string[];
+};
+
+/**
+ * Motivos separados entre vaga e perfil. Resultados calculados antes dessa
+ * separação só têm a lista única: ela fica como motivos da vaga.
+ */
+export function incompleteReasons(
+  missingInJob: string[] | undefined,
+  missingInProfile: string[] | undefined,
+  legacy: string[] = [],
+): IncompleteReasons {
+  const job = missingInJob ?? [];
+  const profile = missingInProfile ?? [];
+  if (job.length === 0 && profile.length === 0 && legacy.length > 0) {
+    return { job: legacy, profile: [] };
+  }
+  return { job, profile };
+}
+
+export function workplaceLabel(value: string | null): string | null {
+  switch (value) {
+    case "remote":
+      return "Remoto";
+    case "hybrid":
+      return "Híbrido";
+    case "onsite":
+      return "Presencial";
+    case null:
+    case "":
+    case "unknown":
+      return null;
+    default:
+      return value;
+  }
+}
+
+export type ActiveFilter = {
+  key: "search" | "seniority" | "workplace" | "location" | "minScore";
+  value?: string;
+  label: string;
+};
+
+/** Filtros ativos como chips removíveis (Somente Brasil fica no interruptor). */
+export function activeFilters(input: {
+  search: string;
+  seniorities: string[];
+  seniorityLabels: Record<string, string>;
+  workplace: string;
+  location: string;
+  minScore: number;
+}): ActiveFilter[] {
+  const result: ActiveFilter[] = [];
+  if (input.search.trim()) {
+    result.push({ key: "search", label: `“${input.search.trim()}”` });
+  }
+  for (const value of input.seniorities) {
+    result.push({
+      key: "seniority",
+      value,
+      label: input.seniorityLabels[value] ?? value,
+    });
+  }
+  if (input.workplace) {
+    result.push({
+      key: "workplace",
+      label: workplaceLabel(input.workplace) ?? "Modalidade não informada",
+    });
+  }
+  if (input.location.trim()) {
+    result.push({ key: "location", label: input.location.trim() });
+  }
+  if (input.minScore > 0) {
+    result.push({ key: "minScore", label: `Mínimo ${input.minScore}%` });
+  }
+  return result;
+}
+
+export type JobView = "list" | "grid";
+export const VIEW_STORAGE_KEY = "scout.jobs.view";
+
+export function readView(storage: Pick<Storage, "getItem"> | null): JobView {
+  try {
+    return storage?.getItem(VIEW_STORAGE_KEY) === "grid" ? "grid" : "list";
+  } catch {
+    return "list";
+  }
+}

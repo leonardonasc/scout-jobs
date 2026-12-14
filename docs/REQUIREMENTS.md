@@ -19,7 +19,7 @@ IDs estáveis para rastrear implementação e testes. Defaults sugeridos sujeito
 - COL-06: arquivar por ausência após 3 coletas completas consecutivas somente em fontes exaustivas e com confirmação de todas as fontes relevantes; não contar falhas, feeds truncados, escopo alterado ou coletas parciais. Encerramento explícito confiável pode antecipar, salvo conflito de fontes.
 
 ## Perfil
-- PRO-01: perfil principal e direcionamentos profissionais configuráveis; dados pessoais, experiências, projetos, tecnologias, formação, certificações, idiomas, preferências e texto livre.
+- PRO-01: perfil principal e cargos-alvo configuráveis (lista única desde 14/12/2026; antes direcionamentos); dados pessoais, experiências, projetos, tecnologias, formação, certificações, idiomas, preferências e texto livre.
 - PRO-02: importar PDF/DOCX e complementar manualmente; mostrar proposta de importação para revisão antes de gravar.
 - PRO-03: importar projetos públicos do GitHub sob demanda; editar; não sobrescrever campos editados sem aprovação; não inferir domínio a partir da linguagem do repo.
 - PRO-04: competência com nível, contexto de uso e evidência; experiência profissional e pessoal distintas; campos privados/excluídos da IA.

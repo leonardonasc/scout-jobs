@@ -214,6 +214,14 @@ pub(crate) fn explicitly_restricted_outside_brazil(text: &str) -> bool {
     )
 }
 
+/// O título bate com algum cargo do perfil (mesma regra do filtro da coleta).
+pub(crate) fn role_matches_any(title: &str, roles: &[String]) -> bool {
+    let title = normalize_text(title);
+    roles
+        .iter()
+        .any(|role| role_matches(&title, &normalize_text(role)))
+}
+
 fn role_matches(title: &str, role: &str) -> bool {
     let mut role_tokens = semantic_tokens(role);
     if role_tokens.iter().any(|token| token == "software_role") {
@@ -308,9 +316,13 @@ struct GreenhouseResponse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceAdapter {
     Greenhouse,
-    Lever { eu: bool },
+    Lever {
+        eu: bool,
+    },
     Ashby,
     Api(crate::collectors_api::ApiSource),
+    /// Páginas públicas de empresas na Gupy (sem API oficial).
+    Gupy,
 }
 
 impl SourceAdapter {
@@ -321,6 +333,8 @@ impl SourceAdapter {
             Self::Lever { eu: false } => LEVER_API_HOST,
             Self::Ashby => ASHBY_API_HOST,
             Self::Api(source) => source.host(),
+            // Todas as empresas da Gupy dividem a mesma pausa.
+            Self::Gupy => "gupy.io",
         }
     }
 }
@@ -552,6 +566,12 @@ pub(crate) async fn fetch_public_source(
         SourceAdapter::Greenhouse => fetch_greenhouse(board_slug, transport).await,
         SourceAdapter::Lever { eu } => fetch_lever(board_slug, eu, transport).await,
         SourceAdapter::Ashby => fetch_ashby(board_slug, transport).await,
+        SourceAdapter::Gupy => {
+            crate::collectors_gupy::fetch_company(board_slug, roles, transport, || {
+                tokio::time::sleep(crate::collectors_gupy::REQUEST_GAP)
+            })
+            .await
+        }
     }
 }
 
