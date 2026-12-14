@@ -22,8 +22,22 @@ mod tray;
 
 use tauri::Manager;
 
+// Nas cópias de desenvolvimento o plugin fica fora (ver `run`).
+#[cfg(debug_assertions)]
+use tauri_plugin_single_instance as _;
+
 pub fn run() -> Result<(), tauri::Error> {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Só o app instalado (release) garante uma única instância. Uma cópia de
+    // desenvolvimento aberta não pode "capturar" o app instalado: ela carrega
+    // a tela do servidor de desenvolvimento (127.0.0.1:1420) e, com ele
+    // desligado, a janela mostrava ERR_CONNECTION_REFUSED. As duas já usam
+    // pastas de dados separadas (`bootstrap::data_dir`).
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        tray::show_main_window(app);
+    }));
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -31,9 +45,6 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![autostart::MINIMIZED_ARG]),
         ))
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_main_window(app);
-        }))
         .setup(|app| {
             let state = match tauri::async_runtime::block_on(bootstrap::initialize(app.handle())) {
                 Ok(state) => state,
