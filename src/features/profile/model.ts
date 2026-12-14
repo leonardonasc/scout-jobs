@@ -23,7 +23,7 @@ export const PROFILE_SENIORITIES = [
   { value: "junior", label: "Júnior" },
   { value: "mid", label: "Pleno" },
   { value: "senior", label: "Sênior" },
-  { value: "lead", label: "Liderança" },
+  { value: "lead", label: "Especialista ou liderança" },
 ] as const;
 
 export const WORKPLACE_OPTIONS = [

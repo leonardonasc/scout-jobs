@@ -126,9 +126,18 @@ pub(crate) enum Write {
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Bundle {
+    /// Dados pessoais da tela. No envio em lote a senioridade deles é
+    /// ignorada: quem a grava é `seniority`, o seletor do topo da tela.
     pub basics: Option<ProfileBasics>,
+    pub seniority: Option<SeniorityChange>,
     pub preferences: Option<JobPreferences>,
     pub sections: Vec<ProfileSection>,
+}
+
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct SeniorityChange {
+    pub value: Option<String>,
 }
 
 fn section_order(section: &ProfileSection) -> u8 {
@@ -147,6 +156,12 @@ fn section_order(section: &ProfileSection) -> u8 {
 pub(crate) fn validate_bundle(bundle: Bundle) -> Result<Bundle, ProfileError> {
     let basics = bundle.basics.map(validate_basics).transpose()?;
     let preferences = bundle.preferences.map(validate_preferences).transpose()?;
+    let seniority = bundle
+        .seniority
+        .map(|change| {
+            super::domain::validate_seniority(change.value).map(|value| SeniorityChange { value })
+        })
+        .transpose()?;
     let mut sections = bundle
         .sections
         .into_iter()
@@ -163,7 +178,7 @@ pub(crate) fn validate_bundle(bundle: Bundle) -> Result<Bundle, ProfileError> {
         }
         .into());
     }
-    if basics.is_none() && preferences.is_none() && sections.is_empty() {
+    if basics.is_none() && preferences.is_none() && seniority.is_none() && sections.is_empty() {
         return Err(ValidationError {
             field: "sections".into(),
             message: "Nada para salvar.".into(),
@@ -172,6 +187,7 @@ pub(crate) fn validate_bundle(bundle: Bundle) -> Result<Bundle, ProfileError> {
     }
     Ok(Bundle {
         basics,
+        seniority,
         preferences,
         sections,
     })
@@ -244,6 +260,10 @@ pub(crate) async fn write_profile(
                 &mut transaction,
                 expected_revision,
                 value.basics.as_ref(),
+                value
+                    .seniority
+                    .as_ref()
+                    .map(|change| change.value.as_deref()),
                 value.preferences.as_ref(),
                 &value.sections,
                 now,

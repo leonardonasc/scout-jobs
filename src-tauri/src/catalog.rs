@@ -57,6 +57,10 @@ pub struct CatalogView {
     pub search_terms: Vec<String>,
     /// Habilidades principais (usadas para ordenar por compatibilidade).
     pub skills: Vec<String>,
+    /// Senioridade do perfil (topo de "Meu contexto").
+    pub seniority: Option<String>,
+    /// Senioridades aceitas pelo filtro das fontes do catálogo.
+    pub seniorities: Vec<String>,
     pub entries: Vec<CatalogEntryView>,
 }
 
@@ -134,11 +138,33 @@ pub fn profile_skills(profile: &ProfileDocument, limit: usize) -> Vec<String> {
     skills
 }
 
+/// Senioridades aceitas pelo filtro: as preferências, se houver; senão a
+/// senioridade do topo de "Meu contexto" e as vizinhas (o matching dá nota
+/// parcial a um nível de distância). Vazio = não filtra.
+pub fn wanted_seniorities(profile: &ProfileDocument) -> Vec<String> {
+    use crate::profile::domain::SENIORITIES;
+    if !profile.preferences.seniorities.is_empty() {
+        return profile.preferences.seniorities.clone();
+    }
+    let Some(level) = profile
+        .basics
+        .seniority
+        .as_deref()
+        .and_then(|value| SENIORITIES.iter().position(|item| *item == value))
+    else {
+        return Vec::new();
+    };
+    SENIORITIES[level.saturating_sub(1)..(level + 2).min(SENIORITIES.len())]
+        .iter()
+        .map(|value| (*value).to_owned())
+        .collect()
+}
+
 /// Filtro das fontes do catálogo a partir do perfil. Remoto no Brasil fica
 /// liberado (a maioria das vagas das APIs é remota); senioridade só filtra se
-/// o perfil disser qual quer, mantendo títulos sem senioridade.
+/// o perfil disser qual é, mantendo títulos sem senioridade.
 pub fn profile_filter(profile: &ProfileDocument, roles: Vec<String>) -> SourceFilter {
-    let mut seniorities = profile.preferences.seniorities.clone();
+    let mut seniorities = wanted_seniorities(profile);
     if !seniorities.is_empty() {
         seniorities.push("unknown".into());
     }
@@ -203,6 +229,8 @@ pub async fn get_source_catalog(state: State<'_, AppState>) -> Result<CatalogVie
         checked_at: catalog.checked_at,
         search_terms: crate::collectors_api::search_terms(&roles),
         skills: profile_skills(&profile, 8),
+        seniority: profile.basics.seniority.clone(),
+        seniorities: wanted_seniorities(&profile),
         roles,
         entries,
     })
@@ -476,6 +504,18 @@ mod tests {
         assert_eq!(filter.seniorities, ["junior", "unknown"]);
         assert_eq!(filter.region, "São Paulo");
         assert!(filter.remote_brazil);
+
+        // Sem preferências: a senioridade do perfil e as vizinhas.
+        let mut profile = ProfileDocument::default();
+        profile.basics.seniority = Some("junior".into());
+        assert_eq!(
+            profile_filter(&profile, vec!["Dev".into()]).seniorities,
+            ["trainee", "junior", "mid", "unknown"]
+        );
+        profile.basics.seniority = Some("internship".into());
+        assert_eq!(wanted_seniorities(&profile), ["internship", "trainee"]);
+        profile.basics.seniority = Some("lead".into());
+        assert_eq!(wanted_seniorities(&profile), ["senior", "lead"]);
     }
 
     #[tokio::test]

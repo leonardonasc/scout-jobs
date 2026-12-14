@@ -328,3 +328,21 @@ describe("apply patch to drafts", () => {
     ).toEqual(["Node.js", "Programação", "Go"]);
   });
 });
+
+describe("senioridade importada", () => {
+  test("aparece com o nome em português e entra no patch como código", () => {
+    const review = buildReview(
+      proposal({ basics: { seniority: "junior" } }),
+      documentWith({ basics: { ...emptyBasics, seniority: "mid" } }),
+    );
+    expect(review.basics).toHaveLength(1);
+    const [item] = review.basics;
+    expect([item.importedLabel, item.currentLabel, item.conflict]).toEqual([
+      "Júnior",
+      "Pleno",
+      true,
+    ]);
+    item.selected = true;
+    expect(reviewToPatch(review, 1).basics).toEqual({ seniority: "junior" });
+  });
+});

@@ -530,6 +530,7 @@ async fn bundle_saves_every_changed_part_with_one_revision() {
             full_name: "Pessoa Exemplo".into(),
             ..ProfileBasics::default()
         }),
+        seniority: None,
         preferences: None,
         // Fora de ordem de propósito: competências antes de experiências.
         sections: vec![
@@ -560,6 +561,51 @@ async fn bundle_saves_every_changed_part_with_one_revision() {
         .expect("second save");
     assert_eq!(document.revision, 2);
 
+    // Seletor do topo: grava a senioridade; dados pessoais em lote não a mexem.
+    let pick = validate_bundle(Bundle {
+        seniority: Some(super::commands::SeniorityChange {
+            value: Some("junior".into()),
+        }),
+        ..Bundle::default()
+    })
+    .expect("valid seniority");
+    let document = write_profile(&state, 2, Write::Bundle(Box::new(pick)))
+        .await
+        .expect("seniority save");
+    assert_eq!(document.basics.seniority.as_deref(), Some("junior"));
+    let stale_basics = validate_bundle(Bundle {
+        basics: Some(ProfileBasics {
+            full_name: "Pessoa Exemplo".into(),
+            seniority: None,
+            ..ProfileBasics::default()
+        }),
+        ..Bundle::default()
+    })
+    .expect("valid");
+    let document = write_profile(&state, 3, Write::Bundle(Box::new(stale_basics)))
+        .await
+        .expect("basics save");
+    assert_eq!(document.basics.seniority.as_deref(), Some("junior"));
+    assert!(validate_bundle(Bundle {
+        seniority: Some(super::commands::SeniorityChange {
+            value: Some("ceo".into()),
+        }),
+        ..Bundle::default()
+    })
+    .is_err());
+    let document = load(&state.database).await;
+    assert_eq!(document.revision, 4);
+    let clear = validate_bundle(Bundle {
+        seniority: Some(super::commands::SeniorityChange { value: None }),
+        ..Bundle::default()
+    })
+    .expect("clear");
+    let document = write_profile(&state, 4, Write::Bundle(Box::new(clear)))
+        .await
+        .expect("clear save");
+    assert_eq!(document.basics.seniority, None);
+    let next_revision = document.revision;
+
     // Revisão antiga continua sendo conflito real e não grava nada.
     let stale = validate_bundle(Bundle {
         basics: Some(ProfileBasics {
@@ -579,7 +625,7 @@ async fn bundle_saves_every_changed_part_with_one_revision() {
     let document = load(&state.database).await;
     assert_eq!(
         (document.revision, document.basics.full_name.as_str()),
-        (2, "Pessoa Exemplo")
+        (next_revision, "Pessoa Exemplo")
     );
 
     assert!(

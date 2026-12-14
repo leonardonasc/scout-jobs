@@ -501,6 +501,11 @@ fn ensure_unique_ids(ids: impl Iterator<Item = Option<i64>>, field: &str) -> Res
 // Validação por seção
 // ---------------------------------------------------------------------------
 
+/// Senioridade escolhida no topo de "Meu contexto" (vazio = não informada).
+pub fn validate_seniority(value: Option<String>) -> Result<Option<String>> {
+    optional_choice(value, SENIORITIES, "seniority")
+}
+
 pub fn validate_basics(input: ProfileBasics) -> Result<ProfileBasics> {
     let country_code = match line(input.country_code, 2, "countryCode")? {
         Some(code) if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()) => {

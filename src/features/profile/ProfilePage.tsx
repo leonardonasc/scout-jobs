@@ -41,12 +41,14 @@ import {
   LanguagesSection,
   PreferencesSection,
   ProjectsSection,
+  SenioritySection,
   SkillsSection,
 } from "./sections.tsx";
 
 const PROFILE_QUERY_KEY = ["profile"] as const;
 
 const NAV_ITEMS = [
+  { id: "profile-seniority", label: "Senioridade" },
   { id: "profile-import", label: "Importar dados" },
   { id: "profile-basics", label: "Dados pessoais" },
   { id: "profile-directions", label: "Direcionamentos" },
@@ -535,6 +537,12 @@ export function ProfilePage() {
               onClickCapture={scheduleAutosave}
               onKeyUpCapture={scheduleAutosave}
             >
+              <SenioritySection
+                document={baseline.document}
+                save={save}
+                locked={locked}
+                patch={patch}
+              />
               <ImportPanel
                 document={latest}
                 locked={locked}

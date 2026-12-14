@@ -56,3 +56,15 @@ describe("RevisionTracker", () => {
     expect(tracker.observe(0)).toBe(true);
   });
 });
+
+describe("toBundle senioridade", () => {
+  test("o seletor do topo vira um campo próprio do envio", () => {
+    expect(toBundle([{ kind: "seniority", seniority: "junior" }])).toEqual({
+      sections: [],
+      seniority: { value: "junior" },
+    });
+    expect(
+      toBundle([{ kind: "seniority", seniority: null }]).seniority,
+    ).toEqual({ value: null });
+  });
+});

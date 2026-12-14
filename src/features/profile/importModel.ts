@@ -20,6 +20,7 @@ import {
   joinLines,
   type LanguageForm,
   languageToForm,
+  PROFILE_SENIORITIES,
   type ProjectForm,
   projectToForm,
   type SkillForm,
@@ -42,6 +43,7 @@ export const BASICS_LABELS: Record<BasicsKey, string> = {
   github: "GitHub",
   portfolio: "Portfólio",
   website: "Site",
+  seniority: "Senioridade",
 };
 
 export type BasicsReview = {
@@ -49,6 +51,9 @@ export type BasicsReview = {
   label: string;
   current: string;
   imported: string;
+  /** Texto mostrado na revisão quando o valor é um código (senioridade). */
+  importedLabel: string;
+  currentLabel: string;
   /** Valor atual diferente: só substitui com confirmação explícita. */
   conflict: boolean;
   selected: boolean;
@@ -114,7 +119,15 @@ function currentBasics(document: ProfileDocument): Record<BasicsKey, string> {
     github: basics.links.github ?? "",
     portfolio: basics.links.portfolio ?? "",
     website: basics.links.website ?? "",
+    seniority: basics.seniority ?? "",
   };
+}
+
+function labelOf(field: BasicsKey, value: string): string {
+  if (field !== "seniority") return value;
+  return (
+    PROFILE_SENIORITIES.find((option) => option.value === value)?.label ?? value
+  );
 }
 
 function normalizeUrl(value: string): string {
@@ -159,6 +172,8 @@ export function buildReview(
       label: BASICS_LABELS[field],
       current: existing,
       imported,
+      importedLabel: labelOf(field, imported),
+      currentLabel: labelOf(field, existing),
       conflict,
       selected: !conflict,
     });

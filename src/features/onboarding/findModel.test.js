@@ -3,6 +3,7 @@ import {
   defaultSelection,
   missingProfile,
   selectionSummary,
+  senioritySummary,
 } from "./findModel.ts";
 
 const entry = (key, kind, active = false) => ({
@@ -23,6 +24,8 @@ const catalog = {
   roles: ["Desenvolvedor Full Stack"],
   searchTerms: ["full stack developer"],
   skills: ["React"],
+  seniority: "junior",
+  seniorities: ["trainee", "junior", "mid"],
   entries: [
     entry("himalayas", "api"),
     entry("remotive", "api", true),
@@ -50,6 +53,15 @@ describe("assistente de fontes", () => {
     expect(selectionSummary(catalog, new Set(["gh-vtex"]))).toContain(
       "1 página de empresa,",
     );
+  });
+
+  test("explica o filtro de senioridade", () => {
+    expect(senioritySummary(catalog)).toBe(
+      "Sua senioridade: Júnior. Entram vagas Trainee, Júnior e Pleno, além das que não dizem o nível.",
+    );
+    expect(
+      senioritySummary({ ...catalog, seniority: null, seniorities: [] }),
+    ).toContain("não informada");
   });
 
   test("sem cargos no perfil pede o currículo", () => {

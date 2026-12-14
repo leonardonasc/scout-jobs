@@ -20,6 +20,9 @@ pub struct BasicsProposal {
     pub github: Option<String>,
     pub portfolio: Option<String>,
     pub website: Option<String>,
+    /// Senioridade lida do título ou do cargo atual (palavras explícitas como
+    /// "Júnior" ou "Pleno"); nunca estimada por anos de experiência.
+    pub seniority: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

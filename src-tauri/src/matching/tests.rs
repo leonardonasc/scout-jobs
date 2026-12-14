@@ -330,3 +330,25 @@ fn single_direction_has_no_best_label() {
     assert_eq!(result.directions.len(), 1);
     assert_eq!(result.best_direction, None);
 }
+
+#[test]
+fn profile_seniority_is_used_when_no_preference_is_set() {
+    let score = |seniority: Option<&str>, job_level: &str| {
+        let mut document = profile();
+        document.preferences.seniorities.clear();
+        document.basics.seniority = seniority.map(str::to_owned);
+        let facts = ProfileFacts::from_document(&document, TODAY);
+        let mut input = job(DESCRIPTION);
+        input.seniority = Some(job_level.into());
+        evaluate(&facts, &input, &Weights::default())
+            .criteria
+            .into_iter()
+            .find(|item| item.key == "seniority")
+            .unwrap()
+            .score
+    };
+    assert_eq!(score(Some("junior"), "junior"), Some(100));
+    assert_eq!(score(Some("junior"), "mid"), Some(60));
+    assert_eq!(score(Some("junior"), "senior"), Some(0));
+    assert_eq!(score(None, "junior"), None);
+}

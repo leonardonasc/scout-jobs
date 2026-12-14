@@ -38,6 +38,32 @@ export function selectionSummary(
   return `Vou consultar ${parts.join(" e ")}, guardar só as vagas com os seus cargos e ordenar pela compatibilidade com o seu perfil.`;
 }
 
+const SENIORITY_LABEL: Record<string, string> = {
+  internship: "Estágio",
+  trainee: "Trainee",
+  junior: "Júnior",
+  mid: "Pleno",
+  senior: "Sênior",
+  lead: "Especialista ou liderança",
+};
+
+/** Frase sobre o filtro de senioridade da busca. */
+export function senioritySummary(catalog: SourceCatalog): string {
+  const names = catalog.seniorities.map(
+    (value) => SENIORITY_LABEL[value] ?? value,
+  );
+  if (names.length === 0)
+    return "Senioridade não informada: vagas de qualquer nível entram, e a compatibilidade não pontua senioridade.";
+  const own = catalog.seniority ? SENIORITY_LABEL[catalog.seniority] : null;
+  const list =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(", ")} e ${names[names.length - 1]}`;
+  return own
+    ? `Sua senioridade: ${own}. Entram vagas ${list}, além das que não dizem o nível.`
+    : `Entram vagas ${list}, além das que não dizem o nível.`;
+}
+
 /** Sem cargo no perfil não há o que buscar. */
 export function missingProfile(catalog: SourceCatalog): boolean {
   return catalog.roles.length === 0;
