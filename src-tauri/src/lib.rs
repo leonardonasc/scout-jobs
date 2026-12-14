@@ -1,4 +1,5 @@
 mod app_state;
+mod applications;
 mod autostart;
 mod bootstrap;
 mod catalog;
@@ -44,6 +45,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 }
             }
             scheduler::start(app.handle().clone());
+            applications::start_reminders(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -56,6 +58,24 @@ pub fn run() -> Result<(), tauri::Error> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            applications::list_application_stages,
+            applications::save_application_stages,
+            applications::list_applications,
+            applications::get_application,
+            applications::create_application,
+            applications::move_application,
+            applications::update_application,
+            applications::add_application_note,
+            applications::add_application_contact,
+            applications::archive_application,
+            applications::application_stats,
+            applications::list_calendar_events,
+            applications::save_calendar_event,
+            applications::cancel_calendar_event,
+            applications::list_reminders,
+            applications::add_reminder,
+            applications::set_reminder_state,
+            applications::export_calendar_ics,
             commands::health,
             commands::list_sources,
             commands::add_job_source,
