@@ -53,6 +53,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-frame">
+      <a className="skip-link" href="#main-content">
+        Pular para o conteúdo
+      </a>
       <aside className="sidebar" aria-label="Navegação principal">
         <div className="brand-row">
           <div className="brand-mark" aria-hidden="true">
@@ -116,7 +119,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </aside>
-      <main className="main-area">
+      <main className="main-area" id="main-content" tabIndex={-1}>
         <header className="topbar">
           <nav className="breadcrumbs" aria-label="Você está em">
             <span>Scout</span>

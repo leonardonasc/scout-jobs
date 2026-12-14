@@ -2,14 +2,24 @@
 
 Aplicativo desktop local-first para descobrir vagas, comparar requisitos com o perfil profissional e preparar candidaturas personalizadas. Windows, uso pessoal, sem infraestrutura mensal obrigatória.
 
-**Estado:** Fase 1 (fundação) concluída na `main`. Fase 2 (coleta vertical: Greenhouse, Lever e Ashby, normalização, dedup e lista de vagas) em revisão no PR #5. Fase 3 (Perfil: CRUD em seções, evidências, direcionamentos, preferências e privacidade) implementada na branch `feat/fase-03-profile`, com importação revisável de currículo PDF/DOCX (sem IA) e de projetos públicos do GitHub. Próximas: Matching (4) e Documentos/currículo otimizado (5); scheduler/bandeja vem depois (6). IA somente local via Ollama (Llama), com template sem IA de reserva. Scout é nome provisório; ver `docs/ROADMAP.md`.
+**Estado:** fases 1 a 9 implementadas em PRs empilhados (#5 a #14); Fase 10 (polimento e instalador) em andamento. IA somente local via Ollama, com modo template sem IA. Scout é nome provisório; ver `docs/ROADMAP.md`.
+
+## Instalar (usuário)
+
+1. Rode o instalador `Scout_<versão>_x64-setup.exe`. Ele instala só para o seu usuário do Windows, sem pedir permissão de administrador.
+2. Se o computador não tiver o WebView2 (o Windows 11 já tem), o instalador baixa e instala o runtime da Microsoft. Para isso precisa de internet nessa hora.
+3. Abra o Scout pelo menu Iniciar. A Visão geral mostra os primeiros passos: preencher o perfil (ou importar o currículo), escolher as fontes de vagas e ver as vagas compatíveis.
+
+O instalador ainda não tem assinatura de código: o Windows SmartScreen pode avisar "editor desconhecido" ("Mais informações" → "Executar assim mesmo"). A atualização automática não existe ainda. Para atualizar, rode o instalador da versão nova por cima; os dados são preservados.
+
+Para desinstalar, use "Aplicativos instalados" do Windows. O desinstalador do Tauri mantém os dados em `%LOCALAPPDATA%\app.scout.jobs`, a menos que você marque a opção de apagar os dados do aplicativo. Exporte um backup antes de marcar essa opção.
 
 ## Requisitos de desenvolvimento
 
 - Windows 10/11 x64, Rust stable com alvo MSVC, Microsoft C++ Build Tools (Desktop development with C++) e WebView2 Runtime.
-- Bun para dependências e scripts; usuários do aplicativo instalado não precisam de Bun, Rust ou SQLite separados.
+- Bun para dependências e scripts. Quem usa o aplicativo instalado não precisa de Bun, Rust ou SQLite.
 
-## Instalar e executar
+## Executar em desenvolvimento
 
 Na raiz do repositório, no PowerShell:
 
@@ -23,25 +33,26 @@ Validações e build do instalador NSIS:
 ```powershell
 bun run typecheck
 bun run lint
+bun run test:frontend
 bun run fmt:rust
-bun run check:rust
 bun run lint:rust
 bun run test:rust
 bun run tauri build --bundles nsis
 ```
 
-O instalador x64 é gerado em `src-tauri/target/release/bundle/nsis/`. Build do instalador requer o toolchain MSVC e o WebView2 Runtime no Windows.
+O instalador x64 é gerado em `src-tauri/target/release/bundle/nsis/`. Depois de mudar dependências, regenere a lista de licenças exibida em **Sobre**:
 
-## Dados e recuperação
+```powershell
+bun scripts/third-party-licenses.ts
+```
 
-- Instalação: `%LOCALAPPDATA%\app.scout.jobs\database\career.db`.
-- Execução `tauri dev`: `%LOCALAPPDATA%\app.scout.jobs\dev\database\career.db`, isolada dos dados da instalação.
-- Antes de migration em banco existente, o aplicativo verifica cota/espaço, grava snapshot em staging, valida `PRAGMA integrity_check` e só então promove o arquivo em `recovery/`.
-- Se o bootstrap falhar, uma mensagem nativa orienta a preservar `%LOCALAPPDATA%\app.scout.jobs`. A restauração guiada e ferramentas completas de recuperação ficam para a Fase 9.
+## Dados, backup e recuperação
 
-- Trocar de computador: em **Configurações → Backup dos dados**, "Exportar dados" grava um único arquivo `.scoutbackup` (perfil, vagas, fontes, filtros e histórico); no outro computador, "Importar dados" valida o arquivo, mostra um resumo comparando com os dados atuais e só substitui após confirmação, guardando antes um snapshot `recovery/pre-restore-*.db`.
-
-Esta versão ainda não tem tray, coleta automática nem execução contínua ao fechar a janela (Fase 6); a coleta é manual por fonte. Backups automáticos diários e recuperação guiada ficam para a Fase 9.
+- Instalação: `%LOCALAPPDATA%\app.scout.jobs\database\career.db`. Execução `tauri dev`: `%LOCALAPPDATA%\app.scout.jobs\dev\`, isolada dos dados da instalação.
+- **Backup automático:** um por dia em `backups/` (guarda os 7 mais recentes). Também há "Fazer backup agora" e "Restaurar…" em **Configurações → Backup dos dados**.
+- **Trocar de computador:** "Exportar dados" grava um único `.scoutbackup` (sem senha; contém dados pessoais, guarde com cuidado). "Importar dados" confere o arquivo, compara com os dados atuais e só substitui depois da confirmação, guardando antes uma cópia de segurança.
+- **Banco danificado ou migration com falha:** o Scout abre em modo de recuperação, sem criar banco novo por cima. Dá para restaurar um backup ou uma cópia de segurança; o banco danificado é guardado em `recovery/broken-*`.
+- **Cota:** 5 GB de dados gerenciados. Cheia, a coleta e o backup automático param até liberar espaço; nada é apagado automaticamente.
 
 ## Documentação do projeto
 

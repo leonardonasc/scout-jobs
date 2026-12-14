@@ -2,26 +2,70 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Outlet,
 } from "@tanstack/react-router";
-import { ActivityPage } from "./features/activity/ActivityPage";
-import { ApplicationsPage } from "./features/applications/ApplicationsPage";
-import { CalendarPage } from "./features/applications/CalendarPage";
-import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
+import { lazy, Suspense } from "react";
 import { JobsPage } from "./features/jobs/JobsPage";
-import { FindJobsPage } from "./features/onboarding/FindJobsPage";
-import {
-  PLANNED,
-  PlaceholderPage,
-} from "./features/placeholders/PlaceholderPage";
-import { ProfilePage } from "./features/profile/ProfilePage";
-import { RadarPage } from "./features/radar/RadarPage";
-import { LettersPage } from "./features/resume/LettersPage";
-import { ResumePage } from "./features/resume/ResumePage";
-import { ResumesPage } from "./features/resume/ResumesPage";
-import { SettingsPage } from "./features/settings/SettingsPage";
-import { SourcesPage } from "./features/sources/SourcesPage";
+import { OverviewPage } from "./features/overview/OverviewPage";
 import { AppShell } from "./shell/AppShell";
+
+// Páginas carregadas sob demanda: o pacote inicial fica só com o shell,
+// a visão geral e a lista de vagas.
+const AboutPage = lazyRouteComponent(
+  () => import("./features/about/AboutPage"),
+  "AboutPage",
+);
+const ActivityPage = lazyRouteComponent(
+  () => import("./features/activity/ActivityPage"),
+  "ActivityPage",
+);
+const ApplicationsPage = lazyRouteComponent(
+  () => import("./features/applications/ApplicationsPage"),
+  "ApplicationsPage",
+);
+const CalendarPage = lazyRouteComponent(
+  () => import("./features/applications/CalendarPage"),
+  "CalendarPage",
+);
+const DiagnosticsPage = lazyRouteComponent(
+  () => import("./features/diagnostics/DiagnosticsPage"),
+  "DiagnosticsPage",
+);
+const FindJobsPage = lazyRouteComponent(
+  () => import("./features/onboarding/FindJobsPage"),
+  "FindJobsPage",
+);
+const ProfilePage = lazyRouteComponent(
+  () => import("./features/profile/ProfilePage"),
+  "ProfilePage",
+);
+const RadarPage = lazyRouteComponent(
+  () => import("./features/radar/RadarPage"),
+  "RadarPage",
+);
+const LettersPage = lazy(() =>
+  import("./features/resume/LettersPage").then((module) => ({
+    default: module.LettersPage,
+  })),
+);
+const ResumePage = lazy(() =>
+  import("./features/resume/ResumePage").then((module) => ({
+    default: module.ResumePage,
+  })),
+);
+const ResumesPage = lazyRouteComponent(
+  () => import("./features/resume/ResumesPage"),
+  "ResumesPage",
+);
+const SettingsPage = lazyRouteComponent(
+  () => import("./features/settings/SettingsPage"),
+  "SettingsPage",
+);
+const SourcesPage = lazyRouteComponent(
+  () => import("./features/sources/SourcesPage"),
+  "SourcesPage",
+);
 
 const rootRoute = createRootRoute({
   component: () => (
@@ -34,7 +78,7 @@ const rootRoute = createRootRoute({
 const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: () => <PlaceholderPage screen={PLANNED.overview} />,
+  component: OverviewPage,
 });
 const jobsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -46,7 +90,11 @@ const resumeRoute = createRoute({
   path: "/resumes/$jobId",
   component: function ResumeRoute() {
     const { jobId } = resumeRoute.useParams();
-    return <ResumePage key={jobId} jobId={jobId} />;
+    return (
+      <Suspense fallback={null}>
+        <ResumePage key={jobId} jobId={jobId} />
+      </Suspense>
+    );
   },
 });
 const lettersRoute = createRoute({
@@ -54,7 +102,11 @@ const lettersRoute = createRoute({
   path: "/resumes/$jobId/letters",
   component: function LettersRoute() {
     const { jobId } = lettersRoute.useParams();
-    return <LettersPage key={jobId} jobId={jobId} />;
+    return (
+      <Suspense fallback={null}>
+        <LettersPage key={jobId} jobId={jobId} />
+      </Suspense>
+    );
   },
 });
 const applicationsRoute = createRoute({
@@ -104,6 +156,11 @@ const settingsRoute = createRoute({
   path: "/settings",
   component: SettingsPage,
 });
+const aboutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/about",
+  component: AboutPage,
+});
 const diagnosticsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/diagnostics",
@@ -125,6 +182,7 @@ const routeTree = rootRoute.addChildren([
   activityRoute,
   settingsRoute,
   diagnosticsRoute,
+  aboutRoute,
 ]);
 
 export const router = createRouter({ routeTree });

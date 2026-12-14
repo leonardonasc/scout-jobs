@@ -5,6 +5,7 @@ import {
   ChartNoAxesCombined,
   CircleHelp,
   FileText,
+  Info,
   LayoutDashboard,
   type LucideIcon,
   Radio,
@@ -25,7 +26,8 @@ export type NavItem = {
     | "/sources"
     | "/activity"
     | "/settings"
-    | "/diagnostics";
+    | "/diagnostics"
+    | "/about";
   label: string;
   icon: LucideIcon;
   group: "workspace" | "system";
@@ -63,6 +65,7 @@ export const NAV_ITEMS: NavItem[] = [
     icon: CircleHelp,
     group: "system",
   },
+  { to: "/about", label: "Sobre", icon: Info, group: "system" },
 ];
 
 export function navItemFor(pathname: string): NavItem | undefined {
