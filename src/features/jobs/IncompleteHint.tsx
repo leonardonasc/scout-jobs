@@ -1,5 +1,5 @@
+import { Popover } from "@base-ui/react/popover";
 import { Link } from "@tanstack/react-router";
-import { useId } from "react";
 import { coverageText, type IncompleteReasons } from "./matchModel";
 
 /** Lista dos motivos, separada entre a vaga e o perfil. */
@@ -46,9 +46,11 @@ export function IncompleteDetails({
 }
 
 /**
- * Selo "Análise incompleta" com a explicação ao passar o mouse ou focar
- * pelo teclado (Esc fecha). A dica fica dentro do selo para o link de
- * Meu contexto continuar alcançável.
+ * Selo "Análise incompleta": a explicação abre ao passar o mouse, ao clicar
+ * ou pelo teclado (Enter/Espaço; Esc fecha). O painel fica num portal no
+ * body (Popover do Base UI), então não é cortado pelo cartão nem pela lista
+ * e vira de lado quando falta espaço na janela. O link de Meu contexto
+ * continua alcançável pelo teclado.
  */
 export function IncompleteBadge({
   reasons,
@@ -61,26 +63,36 @@ export function IncompleteBadge({
   evaluated: number | null;
   total: number | null;
 }) {
-  const tooltipId = useId();
   return (
-    <span className="incomplete-hint">
-      <button
-        type="button"
-        className="match-badge"
+    <Popover.Root>
+      <Popover.Trigger
+        className="match-badge incomplete-badge"
         data-tone="incomplete"
-        aria-describedby={tooltipId}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") event.currentTarget.blur();
-        }}
+        openOnHover
+        delay={150}
+        closeDelay={200}
       >
         Análise incompleta
-      </button>
-      <span className="incomplete-tooltip" role="tooltip" id={tooltipId}>
-        <IncompleteDetails
-          reasons={reasons}
-          coverage={coverageText(coverage, evaluated, total)}
-        />
-      </span>
-    </span>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner
+          className="floating-layer"
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+        >
+          <Popover.Popup className="incomplete-tooltip">
+            <Popover.Title className="sr-only">
+              Por que a análise está incompleta
+            </Popover.Title>
+            <IncompleteDetails
+              reasons={reasons}
+              coverage={coverageText(coverage, evaluated, total)}
+            />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

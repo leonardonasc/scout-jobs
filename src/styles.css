@@ -3106,27 +3106,25 @@ h1 {
 }
 
 /* "Análise incompleta": dica ao passar o mouse ou focar */
-.incomplete-hint {
-  position: relative;
-  display: inline-flex;
-}
-.incomplete-hint .match-badge {
+.incomplete-badge {
   background: none;
   font: inherit;
   font-size: 11.5px;
   cursor: help;
 }
-.incomplete-hint .match-badge:focus-visible {
+.incomplete-badge:focus-visible {
   outline: 2px solid var(--info);
   outline-offset: 2px;
 }
+/* Camada dos painéis flutuantes em portal (acima de cartões e barras). */
+.floating-layer {
+  z-index: 1000;
+}
 .incomplete-tooltip {
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + 6px);
-  right: 0;
-  display: none;
-  width: 300px;
+  display: grid;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -3135,22 +3133,11 @@ h1 {
   color: var(--foreground);
   font-size: 12px;
   line-height: 1.45;
-  text-align: left;
-  white-space: normal;
+  overflow-wrap: anywhere;
 }
-/* Ponte invisível: o mouse vai do selo até a dica sem fechá-la. */
-.incomplete-tooltip::before {
-  position: absolute;
-  top: -8px;
-  right: 0;
-  left: 0;
-  height: 8px;
-  content: "";
-}
-.incomplete-hint:hover .incomplete-tooltip,
-.incomplete-hint:focus-within .incomplete-tooltip {
-  display: grid;
-  gap: 8px;
+.incomplete-tooltip:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
 }
 .incomplete-tooltip ul,
 .incomplete-panel ul {
@@ -3467,7 +3454,7 @@ h1 {
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
   color: var(--accent);
 }
-.job-tags .incomplete-hint .match-badge {
+.job-tags .incomplete-badge {
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;
@@ -3828,4 +3815,20 @@ h1 {
 .profile-mini-card-edit:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Dica única dos botões só com ícone (IconTooltips, em portal no body) */
+.app-tooltip {
+  position: fixed;
+  z-index: 1100;
+  max-width: min(260px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 11.5px;
+  line-height: 1.35;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow);
 }
