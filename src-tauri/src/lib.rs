@@ -1,7 +1,6 @@
 mod app_state;
 mod applications;
 mod autostart;
-mod backup_crypto;
 mod backups;
 mod bootstrap;
 mod catalog;
@@ -144,8 +143,6 @@ pub fn run() -> Result<(), tauri::Error> {
             data_transfer::inspect_data_import,
             data_transfer::confirm_data_import,
             data_transfer::cancel_data_import,
-            data_transfer::unlock_data_import,
-            data_transfer::cancel_locked_import,
             data_transfer::clear_profile,
             catalog::get_source_catalog,
             catalog::activate_catalog_sources,

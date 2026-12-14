@@ -2887,18 +2887,6 @@ h1 {
   gap: 12px;
 }
 
-.settings-protect {
-  margin-top: 12px;
-}
-
-.settings-password-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: flex-end;
-  margin-top: 8px;
-}
-
 .recovery-page {
   display: flex;
   justify-content: center;
