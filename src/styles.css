@@ -2917,3 +2917,105 @@ h1 {
   padding: 0;
   margin: 0;
 }
+
+.overview-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.overview-step-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.overview-step-list li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: start;
+}
+
+.overview-step-detail {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+
+.overview-step-list li.done strong {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.overview-grid > section {
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: none;
+  padding: 16px 18px;
+}
+
+.overview-card-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.overview-list li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.overview-score {
+  font-variant-numeric: tabular-nums;
+  min-width: 3ch;
+  font-weight: 600;
+}
+
+.about-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.about-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 18px 18px;
+}
+
+.about-licenses-scroll {
+  max-height: 420px;
+  overflow: auto;
+}
+
+.skip-link {
+  position: absolute;
+  left: 8px;
+  top: -48px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--foreground, #111);
+  color: var(--background, #fff);
+}
+
+.skip-link:focus {
+  top: 8px;
+}
+
+.main-area:focus {
+  outline: none;
+}
