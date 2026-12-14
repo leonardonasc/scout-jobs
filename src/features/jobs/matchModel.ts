@@ -49,3 +49,48 @@ export const TIER_LABELS = {
   required: "Obrigatório",
   desired: "Desejável",
 } as const;
+
+export type JobSort = "score_desc" | "score_asc" | "recent" | "company";
+export const SORT_STORAGE_KEY = "scout-job-sort";
+export const SORT_OPTIONS: { value: JobSort; label: string }[] = [
+  { value: "score_desc", label: "Compatibilidade (maior primeiro)" },
+  { value: "score_asc", label: "Compatibilidade (menor primeiro)" },
+  { value: "recent", label: "Mais recentes" },
+  { value: "company", label: "Empresa (A–Z)" },
+];
+
+/** Lê a ordenação salva; padrão: maior compatibilidade primeiro. */
+export function readSort(storage: Pick<Storage, "getItem"> | null): JobSort {
+  const raw = storage?.getItem(SORT_STORAGE_KEY);
+  return SORT_OPTIONS.some((option) => option.value === raw)
+    ? (raw as JobSort)
+    : "score_desc";
+}
+
+/**
+ * Grupos da lista na ordem recebida do backend. Só "Mais recentes" agrupa
+ * por dia de descoberta; as outras ordens ficam num grupo único, sem título,
+ * para não quebrar a ordenação.
+ */
+export function groupJobs<T extends { firstSeenAt: number }>(
+  jobs: T[],
+  sort: JobSort,
+): { day: string | null; jobs: T[] }[] {
+  if (sort !== "recent") return jobs.length ? [{ day: null, jobs }] : [];
+  const groups = new Map<string, T[]>();
+  for (const job of jobs) {
+    const date = new Date(job.firstSeenAt);
+    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    groups.set(day, [...(groups.get(day) ?? []), job]);
+  }
+  return [...groups.entries()].map(([day, items]) => ({ day, jobs: items }));
+}
+
+/** Aviso de vagas escondidas pelo corte de compatibilidade. */
+export function hiddenText(hidden: number, incomplete: number): string | null {
+  if (hidden <= 0) return null;
+  const jobs = hidden === 1 ? "1 vaga oculta" : `${hidden} vagas ocultas`;
+  const detail =
+    incomplete > 0 ? ` (${incomplete} com análise incompleta ou sem nota)` : "";
+  return `${jobs} pela compatibilidade mínima${detail}.`;
+}

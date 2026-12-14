@@ -78,6 +78,11 @@ pub fn usage(root: &Path) -> StorageUsage {
     }
 }
 
+/// Uso igual ou acima da cota: bloqueia crescimento não essencial.
+pub fn quota_full(root: &Path) -> bool {
+    usage(root).total >= MANAGED_DATA_LIMIT
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupReport {

@@ -147,6 +147,41 @@ pub struct Draft {
     pub generator: String,
     /// Por que a IA não foi usada, quando pedida.
     pub ai_notice: Option<String>,
+    /// Idioma pedido (ou o da vaga) quando o currículo saiu em outro para não
+    /// misturar idiomas; a tela explica e oferece a IA local.
+    pub language_notice: Option<String>,
+}
+
+fn language_name(language: &str) -> &'static str {
+    if language == "en" {
+        "inglês"
+    } else {
+        "português"
+    }
+}
+
+/// Idioma final do currículo: o pedido, se o conteúdo já está nele ou se a
+/// IA vai traduzir; senão o do conteúdo, com aviso (nunca misturado).
+pub fn choose_language(
+    wanted: &'static str,
+    content: &'static str,
+    with_ai: bool,
+) -> (&'static str, Option<String>) {
+    if wanted == content || with_ai {
+        (wanted, None)
+    } else {
+        (content, Some(language_notice(wanted, content, "")))
+    }
+}
+
+/// Aviso quando o currículo não pôde sair no idioma pedido.
+pub fn language_notice(wanted: &str, content: &str, reason: &str) -> String {
+    format!(
+        "O conteúdo do seu perfil está em {}; para gerar em {} é preciso a IA local para traduzir{reason}. Gerei em {} para não misturar idiomas.",
+        language_name(content),
+        language_name(wanted),
+        language_name(content),
+    )
 }
 
 pub(crate) fn valid_model(model: &str) -> bool {
@@ -190,15 +225,28 @@ pub async fn generate_resume(
             job.context.title, job.context.description
         )),
     };
-    let built: Built = build(&profile, &job.context, language);
-    let mut generator = super::build::TEMPLATE_KEY.to_string();
-    let mut ai_notice = None;
-    let built = match request
+    // Um idioma só para rótulos, datas e texto. O template não traduz: sem IA,
+    // o currículo sai no idioma do conteúdo do perfil.
+    let content_language = super::build::profile_language(&profile);
+    let model = request
         .model
         .as_deref()
         .map(str::trim)
-        .filter(|model| !model.is_empty())
-    {
+        .filter(|model| !model.is_empty());
+    let (language, mut language_notice) =
+        choose_language(language, content_language, model.is_some());
+    let built: Built = build(&profile, &job.context, language);
+    let mut generator = super::build::TEMPLATE_KEY.to_string();
+    let mut ai_notice = None;
+    // Se a tradução pela IA falhar, volta ao idioma do conteúdo (nunca misto).
+    let fallback = |notice: &mut Option<String>, reason: &str| -> Built {
+        if language == content_language {
+            return build(&profile, &job.context, language);
+        }
+        *notice = Some(self::language_notice(language, content_language, reason));
+        build(&profile, &job.context, content_language)
+    };
+    let built = match model {
         None => built,
         Some(model) if !valid_model(model) => {
             return Err(error("invalid_input", "Modelo inválido.", false));
@@ -229,11 +277,14 @@ pub async fn generate_resume(
                         "A IA local sugeriu algo que não está no seu perfil ({}); usei o modelo sem IA.",
                         shown.join("; ")
                     ));
-                    built
+                    fallback(
+                        &mut language_notice,
+                        ", e a tradução não passou na conferência",
+                    )
                 }
                 Err(problem) => {
                     ai_notice = Some(format!("{problem} Usei o modelo sem IA."));
-                    built
+                    fallback(&mut language_notice, ", e ela não respondeu")
                 }
             }
         }
@@ -253,6 +304,7 @@ pub async fn generate_resume(
         pages,
         generator,
         ai_notice,
+        language_notice,
     })
 }
 

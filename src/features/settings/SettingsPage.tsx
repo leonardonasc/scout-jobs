@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Check,
@@ -11,13 +11,20 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   cancelDataImport,
+  cancelLockedImport,
   clearProfile,
   confirmDataImport,
+  createBackupNow,
   type DataCounts,
   exportData,
+  getBackupStatus,
   getIpcErrorMessage,
   type ImportSummary,
   inspectDataImport,
+  inspectLocalBackup,
+  isIpcError,
+  setAutoBackup,
+  unlockDataImport,
 } from "../../lib/tauri";
 import { BackgroundCard } from "./BackgroundCard";
 import { StorageCard } from "./StorageCard";
@@ -36,6 +43,8 @@ const ROWS: { key: Exclude<keyof DataCounts, "profileName">; label: string }[] =
     { key: "scanRuns", label: "Histórico de coletas" },
     { key: "applications", label: "Candidaturas" },
   ];
+
+const MIN_PASSWORD = 8;
 
 function formatBytes(bytes: number) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -60,22 +69,90 @@ export function SettingsPage() {
     if (pendingToken) restoreRef.current?.focus();
   }, [pendingToken]);
 
+  const [protect, setProtect] = useState(false);
+  const [exportPassword, setExportPassword] = useState("");
+  const [exportConfirm, setExportConfirm] = useState("");
+  const passwordProblem = !protect
+    ? null
+    : exportPassword.length < MIN_PASSWORD
+      ? `A senha precisa ter pelo menos ${MIN_PASSWORD} caracteres.`
+      : exportPassword !== exportConfirm
+        ? "As duas senhas não são iguais."
+        : null;
   const exporter = useMutation({
     networkMode: "always",
-    mutationFn: exportData,
+    mutationFn: () => exportData(protect ? exportPassword : undefined),
     onSuccess: (summary) => {
-      if (summary)
+      if (summary) {
         setNotice(
-          `Arquivo salvo: ${summary.fileName} (${formatBytes(summary.bytes)}). Guarde-o fora deste computador.`,
+          protect
+            ? `Arquivo protegido salvo: ${summary.fileName} (${formatBytes(summary.bytes)}). Sem a senha ninguém abre o arquivo, nem você: o Scout não guarda a senha.`
+            : `Arquivo salvo: ${summary.fileName} (${formatBytes(summary.bytes)}). Guarde-o fora deste computador.`,
         );
+        setExportPassword("");
+        setExportConfirm("");
+      }
     },
   });
+  const [locked, setLocked] = useState(false);
+  const [importPassword, setImportPassword] = useState("");
   const inspector = useMutation({
     networkMode: "always",
     mutationFn: inspectDataImport,
     onSuccess: (summary) => {
       setNotice(null);
       if (summary) setPending(summary);
+    },
+    onError: (failure) => {
+      if (isIpcError(failure) && failure.code === "password_required") {
+        setLocked(true);
+        inspector.reset();
+      }
+    },
+  });
+  const unlocker = useMutation({
+    networkMode: "always",
+    mutationFn: unlockDataImport,
+    onSuccess: (summary) => {
+      setLocked(false);
+      setImportPassword("");
+      setPending(summary);
+    },
+  });
+  function cancelLocked() {
+    void cancelLockedImport();
+    setLocked(false);
+    setImportPassword("");
+    unlocker.reset();
+  }
+  const backupStatus = useQuery({
+    queryKey: ["backup-status"],
+    queryFn: getBackupStatus,
+    retry: 0,
+  });
+  const backupNow = useMutation({
+    networkMode: "always",
+    mutationFn: createBackupNow,
+    onSuccess: (file) => {
+      setNotice(
+        `Backup criado: ${file.name} (${formatBytes(file.bytes)}). Para proteger contra falha do disco, exporte uma cópia para outro lugar.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["backup-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["storage-usage"] });
+    },
+  });
+  const toggleAuto = useMutation({
+    networkMode: "always",
+    mutationFn: setAutoBackup,
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["backup-status"] }),
+  });
+  const localInspector = useMutation({
+    networkMode: "always",
+    mutationFn: inspectLocalBackup,
+    onSuccess: (summary) => {
+      setNotice(null);
+      setPending(summary);
     },
   });
   const restorer = useMutation({
@@ -106,10 +183,20 @@ export function SettingsPage() {
   const busy =
     exporter.isPending ||
     inspector.isPending ||
+    backupNow.isPending ||
+    unlocker.isPending ||
+    localInspector.isPending ||
     restorer.isPending ||
     clearer.isPending;
   const error =
-    exporter.error ?? inspector.error ?? restorer.error ?? clearer.error;
+    exporter.error ??
+    inspector.error ??
+    restorer.error ??
+    clearer.error ??
+    backupNow.error ??
+    localInspector.error ??
+    toggleAuto.error ??
+    unlocker.error;
 
   function cancel() {
     if (pending) void cancelDataImport(pending.token);
@@ -150,7 +237,7 @@ export function SettingsPage() {
           <Button
             className="secondary-button"
             type="button"
-            disabled={busy || pending !== null}
+            disabled={busy || pending !== null || passwordProblem !== null}
             onClick={() => {
               setNotice(null);
               exporter.mutate();
@@ -162,13 +249,162 @@ export function SettingsPage() {
           <Button
             className="secondary-button"
             type="button"
-            disabled={busy || pending !== null}
+            disabled={busy || pending !== null || locked}
             onClick={() => inspector.mutate()}
           >
             <Upload size={14} />
             {inspector.isPending ? "Verificando arquivo…" : "Importar dados"}
           </Button>
+          <Button
+            className="secondary-button"
+            type="button"
+            disabled={busy || pending !== null}
+            onClick={() => {
+              setNotice(null);
+              backupNow.mutate();
+            }}
+          >
+            <DatabaseBackup size={14} />
+            {backupNow.isPending ? "Criando backup…" : "Fazer backup agora"}
+          </Button>
         </div>
+
+        <div className="settings-protect">
+          <label className="settings-toggle" htmlFor={`${headingId}-protect`}>
+            <input
+              id={`${headingId}-protect`}
+              className="settings-toggle-input"
+              type="checkbox"
+              checked={protect}
+              onChange={(event) => setProtect(event.target.checked)}
+            />
+            <span>
+              Proteger o arquivo exportado com senha
+              <small className="settings-toggle-note">
+                Opcional. Se você esquecer a senha, o arquivo não pode ser
+                aberto: o Scout não guarda nem recupera a senha.
+              </small>
+            </span>
+          </label>
+          {protect && (
+            <div className="settings-password-row">
+              <label className="profile-field">
+                Senha
+                <input
+                  type="password"
+                  value={exportPassword}
+                  onChange={(event) => setExportPassword(event.target.value)}
+                  autoComplete="new-password"
+                  maxLength={256}
+                />
+              </label>
+              <label className="profile-field">
+                Repita a senha
+                <input
+                  type="password"
+                  value={exportConfirm}
+                  onChange={(event) => setExportConfirm(event.target.value)}
+                  autoComplete="new-password"
+                  maxLength={256}
+                />
+              </label>
+              {passwordProblem && exportPassword.length > 0 && (
+                <small className="settings-toggle-note">
+                  {passwordProblem}
+                </small>
+              )}
+            </div>
+          )}
+        </div>
+
+        {locked && (
+          <form
+            className="settings-restore"
+            aria-label="Senha do backup"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (importPassword) unlocker.mutate(importPassword);
+            }}
+          >
+            <p>Este backup é protegido por senha.</p>
+            <label className="profile-field">
+              Senha do backup
+              <input
+                type="password"
+                value={importPassword}
+                onChange={(event) => setImportPassword(event.target.value)}
+                autoComplete="current-password"
+                maxLength={256}
+                // biome-ignore lint/a11y/noAutofocus: o campo aparece logo após a escolha do arquivo
+                autoFocus
+              />
+            </label>
+            <div className="settings-actions">
+              <Button
+                className="secondary-button primary"
+                type="submit"
+                disabled={!importPassword || unlocker.isPending}
+              >
+                {unlocker.isPending ? "Abrindo…" : "Abrir backup"}
+              </Button>
+              <Button
+                className="secondary-button"
+                type="button"
+                disabled={unlocker.isPending}
+                onClick={cancelLocked}
+              >
+                Cancelar
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {backupStatus.data && (
+          <div className="settings-backups">
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={backupStatus.data.autoEnabled}
+                disabled={toggleAuto.isPending}
+                onChange={(event) => toggleAuto.mutate(event.target.checked)}
+              />
+              Backup automático diário (guarda os {backupStatus.data.keep} mais
+              recentes nesta pasta do Scout)
+            </label>
+            {backupStatus.data.lastError && (
+              <p className="query-error inline-error" role="alert">
+                Último backup automático falhou: {backupStatus.data.lastError}
+              </p>
+            )}
+            {backupStatus.data.backups.length === 0 ? (
+              <p className="resume-hint">Nenhum backup guardado ainda.</p>
+            ) : (
+              <ul className="plain-list">
+                {backupStatus.data.backups.map((file) => (
+                  <li key={file.name} className="settings-backup-row">
+                    <span>
+                      {formatDate(file.createdAt)} ·{" "}
+                      {file.origin === "auto" ? "automático" : "manual"} ·{" "}
+                      {formatBytes(file.bytes)}
+                    </span>
+                    <Button
+                      className="link-button"
+                      type="button"
+                      disabled={busy || pending !== null}
+                      onClick={() => localInspector.mutate(file.name)}
+                    >
+                      Restaurar…
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="resume-hint">
+              Estes backups ficam no mesmo disco. Exporte uma cópia para outro
+              lugar de vez em quando.
+            </p>
+          </div>
+        )}
 
         {notice && (
           <p className="settings-notice" role="status">
@@ -321,10 +557,7 @@ export function SettingsPage() {
         <div className="card-heading">
           <div>
             <h2>Em breve</h2>
-            <p>
-              Modos econômico e jogo e backups automáticos diários (Fases 6 e 9
-              do roadmap).
-            </p>
+            <p>Modos econômico e jogo (roadmap).</p>
           </div>
         </div>
       </section>

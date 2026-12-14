@@ -45,8 +45,8 @@ export function MatchExplanation({ publicId }: { publicId: string }) {
       )}
       {result.incomplete && (
         <p className="match-warning" role="note">
-          Análise incompleta: {result.incompleteReasons.join("; ")}. A vaga não
-          é escondida pelo filtro.
+          Análise incompleta: {result.incompleteReasons.join("; ")}. Com
+          compatibilidade mínima, ela só aparece se a nota atingir o corte.
         </p>
       )}
       {result.directions.length > 1 && (

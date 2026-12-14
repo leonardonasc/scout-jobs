@@ -1,6 +1,8 @@
 mod app_state;
 mod applications;
 mod autostart;
+mod backup_crypto;
+mod backups;
 mod bootstrap;
 mod catalog;
 mod collection_commands;
@@ -13,6 +15,7 @@ mod manual_import;
 mod matching;
 mod pipeline;
 mod profile;
+mod recovery;
 mod resume;
 mod scheduler;
 mod storage;
@@ -33,7 +36,20 @@ pub fn run() -> Result<(), tauri::Error> {
             tray::show_main_window(app);
         }))
         .setup(|app| {
-            let state = tauri::async_runtime::block_on(bootstrap::initialize(app.handle()))?;
+            let state = match tauri::async_runtime::block_on(bootstrap::initialize(app.handle())) {
+                Ok(state) => state,
+                Err(error) => {
+                    // Modo de recuperação: sem coletores nem lembretes, banco
+                    // preservado, janela aberta com a tela de recuperação.
+                    let app_data_dir = bootstrap::data_dir(app.handle())?;
+                    app.manage(recovery::RecoveryState {
+                        reason: error.to_string(),
+                        app_data_dir,
+                    });
+                    tray::build(app.handle())?;
+                    return Ok(());
+                }
+            };
             // Coletas que ficaram "em andamento" quando o app fechou.
             let _ = tauri::async_runtime::block_on(scheduler::recover_interrupted(&state.database));
             app.manage(state);
@@ -80,6 +96,7 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::list_sources,
             commands::add_job_source,
             commands::list_jobs,
+            commands::count_hidden_jobs,
             commands::get_job_match,
             commands::study_radar,
             manual_import::preview_manual_job,
@@ -117,9 +134,18 @@ pub fn run() -> Result<(), tauri::Error> {
             profile::import_commands::parse_resume_import,
             profile::import_commands::fetch_github_import,
             data_transfer::export_data,
+            backups::get_backup_status,
+            recovery::get_recovery_status,
+            recovery::restore_in_recovery,
+            recovery::open_data_folder,
+            backups::set_auto_backup,
+            backups::create_backup_now,
+            backups::inspect_local_backup,
             data_transfer::inspect_data_import,
             data_transfer::confirm_data_import,
             data_transfer::cancel_data_import,
+            data_transfer::unlock_data_import,
+            data_transfer::cancel_locked_import,
             data_transfer::clear_profile,
             catalog::get_source_catalog,
             catalog::activate_catalog_sources,

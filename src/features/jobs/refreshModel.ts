@@ -6,7 +6,11 @@ export type RefreshView =
   | { kind: "idle" }
   | { kind: "running"; label: string }
   | { kind: "done"; label: string }
-  | { kind: "offline"; label: string };
+  | { kind: "offline"; label: string }
+  | { kind: "quota"; label: string };
+
+const QUOTA_TEXT =
+  "Espaço do Scout cheio: coletas e backups automáticos pausados. Libere espaço em Configurações → Armazenamento.";
 
 function newJobsText(count: number): string {
   if (count <= 0) return "Nenhuma vaga nova";
@@ -24,6 +28,9 @@ export function refreshView(
   requestedAt: number | null,
 ): RefreshView {
   if (!status) return { kind: "loading" };
+  if (status.quotaFull && status.runningSource === null) {
+    return { kind: "quota", label: QUOTA_TEXT };
+  }
   if (requestedAt === null) {
     return status.activeSources === 0
       ? { kind: "no-sources" }

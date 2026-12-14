@@ -166,6 +166,70 @@ fn project_description(project: &Project) -> String {
         .unwrap_or_else(|| project.features.join("; "))
 }
 
+/// Idioma em que o conteúdo livre do perfil foi escrito (resumo, cargos,
+/// descrições e conquistas). O template não traduz: sem IA, o currículo sai
+/// neste idioma para não misturar rótulos de um idioma com texto de outro.
+pub fn profile_language(profile: &ProfileDocument) -> &'static str {
+    let basics = &profile.basics;
+    let mut text = String::new();
+    for part in [&basics.headline, &basics.summary].into_iter().flatten() {
+        text.push_str(part);
+        text.push(' ');
+    }
+    for item in profile
+        .experiences
+        .iter()
+        .filter(|item| shareable(&item.visibility))
+    {
+        text.push_str(&item.role);
+        text.push(' ');
+        text.push_str(item.description.as_deref().unwrap_or_default());
+        text.push(' ');
+        text.push_str(&item.achievements.join(" "));
+        text.push(' ');
+    }
+    for item in profile
+        .projects
+        .iter()
+        .filter(|item| shareable(&item.visibility))
+    {
+        text.push_str(item.description.as_deref().unwrap_or_default());
+        text.push(' ');
+    }
+    detect_language(&text)
+}
+
+/// Nome do idioma falado no idioma do currículo (lista fechada; o resto fica
+/// como a pessoa escreveu).
+fn language_name(name: &str, language: &str) -> String {
+    const NAMES: &[(&str, &str, &str)] = &[
+        ("portugues", "Português", "Portuguese"),
+        ("portuguese", "Português", "Portuguese"),
+        ("ingles", "Inglês", "English"),
+        ("english", "Inglês", "English"),
+        ("espanhol", "Espanhol", "Spanish"),
+        ("spanish", "Espanhol", "Spanish"),
+        ("frances", "Francês", "French"),
+        ("french", "Francês", "French"),
+        ("alemao", "Alemão", "German"),
+        ("german", "Alemão", "German"),
+        ("italiano", "Italiano", "Italian"),
+        ("italian", "Italiano", "Italian"),
+        ("japones", "Japonês", "Japanese"),
+        ("japanese", "Japonês", "Japanese"),
+        ("mandarim", "Mandarim", "Mandarin"),
+        ("mandarin", "Mandarim", "Mandarin"),
+        ("chines", "Chinês", "Chinese"),
+        ("chinese", "Chinês", "Chinese"),
+    ];
+    let key = fold(name.trim());
+    NAMES
+        .iter()
+        .find(|(folded, _, _)| *folded == key)
+        .map(|(_, pt, en)| if language == "en" { *en } else { *pt }.to_string())
+        .unwrap_or_else(|| name.trim().to_string())
+}
+
 fn language_level(level: &str, language: &str) -> &'static str {
     match (level, language) {
         ("basic", "en") => "basic",
@@ -454,10 +518,11 @@ pub fn build(profile: &ProfileDocument, job: &JobContext, language: &str) -> Bui
         .filter(|item| shareable(&item.visibility))
         .map(|item| {
             let level = language_level(&item.level, language);
+            let name = language_name(&item.language, language);
             if level.is_empty() {
-                item.language.trim().to_string()
+                name
             } else {
-                format!("{}: {level}", item.language.trim())
+                format!("{name}: {level}")
             }
         })
         .collect();
