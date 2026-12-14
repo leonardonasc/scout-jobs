@@ -3176,3 +3176,32 @@ h1 {
   display: grid;
   gap: 8px;
 }
+
+/* Cargos-alvo: sugestões rápidas */
+.role-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.profile-section .profile-form .suggestion-chip {
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  gap: 3px;
+  padding: 0 9px;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.profile-section .profile-form .suggestion-chip:hover,
+.profile-section .profile-form .suggestion-chip:focus-visible {
+  border-style: solid;
+  background: var(--soft);
+}

@@ -40,11 +40,10 @@ import {
   type ImportPatch,
 } from "./importModel.ts";
 import {
+  addTargetRoles,
   type CertificationForm,
   CONTRACT_OPTIONS,
   certificationToForm,
-  type DirectionForm,
-  directionToForm,
   EDUCATION_KIND_OPTIONS,
   EDUCATION_STATUS_OPTIONS,
   type EducationForm,
@@ -52,7 +51,6 @@ import {
   educationToForm,
   experienceToForm,
   formToCertification,
-  formToDirection,
   formToEducation,
   formToExperience,
   formToLanguage,
@@ -65,7 +63,6 @@ import {
   monthYearLabel,
   moveItem,
   newCertification,
-  newDirection,
   newEducation,
   newExperience,
   newLanguage,
@@ -80,10 +77,13 @@ import {
   rebaseDraft,
   removeAt,
   replaceAt,
+  roleSuggestions,
   SALARY_PERIOD_OPTIONS,
   type SkillForm,
   sameDraft,
   skillToForm,
+  targetRolesFromDirections,
+  targetRolesToDirections,
   toggleValue,
   WORKPLACE_OPTIONS,
 } from "./model.ts";
@@ -556,69 +556,133 @@ function ListSection<F extends { key: string }>({
   );
 }
 
-export function DirectionsSection(props: SectionProps) {
+/** Cargos-alvo: um quadro só, como Competências (antes "direcionamentos"). */
+export function DirectionsSection({ document, save, locked }: SectionProps) {
+  const { draft, setDraft, dirty, reset, discard } = useDraft(() =>
+    targetRolesFromDirections(document.directions),
+  );
+  const inputId = useId();
+  const [text, setText] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const suggestions = roleSuggestions(document, draft.roles);
+
+  function add(value: string) {
+    const result = addTargetRoles(draft.roles, value);
+    if (result.tooLong) {
+      setMessage("Cada cargo pode ter até 120 caracteres.");
+      return;
+    }
+    if (result.roles.length > 60) {
+      setMessage("Use até 60 cargos-alvo.");
+      return;
+    }
+    setDraft((current) => ({ ...current, roles: result.roles }));
+    setText("");
+    setMessage(
+      result.repeated.length > 0
+        ? `Já está na lista: ${result.repeated.join(", ")}.`
+        : null,
+    );
+  }
+
   return (
-    <ListSection<DirectionForm>
-      {...props}
+    <SectionCard
       id="profile-directions"
-      title="Direcionamentos e cargos-alvo"
-      description="Objetivos de carreira; cada direcionamento orienta o matching."
+      title="Cargos-alvo"
+      description="Os cargos que você procura. Orientam a busca de vagas e a compatibilidade."
       icon={<Compass size={16} />}
-      itemLabel="Direcionamento"
-      addLabel="Adicionar direcionamento"
-      emptyText="Nenhum direcionamento. Ex.: Full Stack, Frontend, Backend."
-      fromDocument={(document) => document.directions.map(directionToForm)}
-      toWrite={(items) => ({
-        kind: "section",
-        section: { kind: "directions", items: items.map(formToDirection) },
-      })}
-      newItem={newDirection}
-      subtitle={(item) => item.name}
-      renderItem={(item, update) => (
-        <>
-          <TextField
-            label="Nome"
-            value={item.name}
-            onChange={(name) => update({ name })}
-            required
-          />
-          <SelectField
-            label="Prioridade"
-            value={String(item.priority)}
-            onChange={(value) => update({ priority: Number(value) })}
-            options={[
-              { value: "1", label: "1 · mais alta" },
-              { value: "2", label: "2" },
-              { value: "3", label: "3" },
-              { value: "4", label: "4" },
-              { value: "5", label: "5 · mais baixa" },
-            ]}
-          />
-          <TextField
-            label="Cargos-alvo (vírgula)"
-            value={item.rolesText}
-            onChange={(rolesText) => update({ rolesText })}
-            maxLength={1900}
-            required
-            wide
-            placeholder="Desenvolvedor Full Stack, Software Engineer"
-          />
-          <TextField
-            label="Competências em foco (vírgula)"
-            value={item.focusSkillsText}
-            onChange={(focusSkillsText) => update({ focusSkillsText })}
-            maxLength={3700}
-            wide
-          />
-          <TextAreaField
-            label="Objetivo"
-            value={item.objective}
-            onChange={(objective) => update({ objective })}
-            rows={2}
-          />
-        </>
+      dirty={dirty}
+      locked={locked}
+      onDiscard={() => {
+        setMessage(null);
+        discard();
+      }}
+      onSubmit={async () => {
+        const sent = draft;
+        const result = await save({
+          kind: "section",
+          section: {
+            kind: "directions",
+            items: targetRolesToDirections(sent),
+          },
+        });
+        reset(targetRolesFromDirections(result.directions), sent);
+      }}
+    >
+      <div className="skill-entry wide">
+        <label className="sr-only" htmlFor={inputId}>
+          Novo cargo-alvo
+        </label>
+        <input
+          id={inputId}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              add(text);
+            }
+          }}
+          placeholder="Ex.: Desenvolvedor Full Stack, Frontend"
+          maxLength={600}
+          autoComplete="off"
+          aria-describedby={`${inputId}-hint`}
+        />
+        <Button
+          className="secondary-button"
+          type="button"
+          onClick={() => add(text)}
+          disabled={text.trim() === ""}
+        >
+          <Plus size={14} />
+          Adicionar
+        </Button>
+      </div>
+      <p className="skill-hint wide" id={`${inputId}-hint`} aria-live="polite">
+        {message ?? "Enter adiciona. Separe por vírgula para adicionar vários."}
+      </p>
+      {draft.roles.length === 0 ? (
+        <p className="profile-empty">
+          Nenhum cargo-alvo. Sem eles, a busca usa o título do seu perfil.
+        </p>
+      ) : (
+        <ul className="skill-chips wide" aria-label="Cargos-alvo">
+          {draft.roles.map((role) => (
+            <li key={role} className="skill-chip">
+              <span>{role}</span>
+              <button
+                type="button"
+                aria-label={`Remover ${role}`}
+                onClick={() =>
+                  setDraft((current) => ({
+                    ...current,
+                    roles: current.roles.filter((item) => item !== role),
+                  }))
+                }
+              >
+                <X size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
-    />
+      {suggestions.length > 0 && (
+        <div className="role-suggestions wide">
+          <span>Sugestões:</span>
+          {suggestions.map((role) => (
+            <button
+              key={role}
+              type="button"
+              className="suggestion-chip"
+              onClick={() => add(role)}
+            >
+              <Plus size={11} aria-hidden="true" />
+              {role}
+            </button>
+          ))}
+        </div>
+      )}
+    </SectionCard>
   );
 }
 

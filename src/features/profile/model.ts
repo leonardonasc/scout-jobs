@@ -5,6 +5,7 @@ import type {
   Experience,
   JobPreferences,
   Language,
+  ProfileDocument,
   Project,
   Skill,
   SkillEvidence,
@@ -394,6 +395,122 @@ export function formToDirection(form: DirectionForm): CareerDirection {
     roles: splitComma(form.rolesText),
     focusSkills: splitComma(form.focusSkillsText),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Cargos-alvo: lista única (os antigos direcionamentos viram um só)
+// ---------------------------------------------------------------------------
+
+/** Nome do direcionamento único que guarda os cargos-alvo (backend igual). */
+export const TARGET_ROLES_NAME = "Cargos-alvo";
+
+export type TargetRolesForm = {
+  id: number | null;
+  roles: string[];
+  /** Guardados como estavam (não aparecem mais na tela). */
+  objective: string | null;
+  focusSkills: string[];
+};
+
+const roleKey = (value: string) =>
+  value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+
+function uniqueBy(values: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    const clean = value.trim().replace(/\s+/g, " ");
+    const key = roleKey(clean);
+    if (key === "" || seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
+  }
+  return result;
+}
+
+/** União dos cargos (e nomes antigos) de todos os direcionamentos. */
+export function targetRolesFromDirections(
+  directions: CareerDirection[],
+): TargetRolesForm {
+  const roles = uniqueBy(
+    directions.flatMap((direction) =>
+      roleKey(direction.name) === roleKey(TARGET_ROLES_NAME)
+        ? direction.roles
+        : [...direction.roles, direction.name],
+    ),
+  );
+  const objectives = directions
+    .map((direction) => direction.objective?.trim() ?? "")
+    .filter(Boolean);
+  return {
+    id: directions[0]?.id ?? null,
+    roles,
+    objective: objectives.length > 0 ? objectives.join("\n") : null,
+    focusSkills: uniqueBy(directions.flatMap((d) => d.focusSkills)),
+  };
+}
+
+/** Sem cargos não há direcionamento (o backend exige ao menos um cargo). */
+export function targetRolesToDirections(
+  form: TargetRolesForm,
+): CareerDirection[] {
+  if (form.roles.length === 0) return [];
+  return [
+    {
+      id: form.id,
+      name: TARGET_ROLES_NAME,
+      objective: form.objective,
+      priority: 1,
+      roles: form.roles,
+      focusSkills: form.focusSkills,
+    },
+  ];
+}
+
+/** Acrescenta cargos digitados ("a, b"), sem repetir; diz os repetidos. */
+export function addTargetRoles(
+  roles: string[],
+  text: string,
+): { roles: string[]; repeated: string[]; tooLong: boolean } {
+  const typed = text
+    .split(/[,;]/)
+    .map((value) => value.trim().replace(/\s+/g, " "))
+    .filter(Boolean);
+  if (typed.some((value) => value.length > 120)) {
+    return { roles, repeated: [], tooLong: true };
+  }
+  const known = new Set(roles.map(roleKey));
+  const repeated = typed.filter((value) => known.has(roleKey(value)));
+  return { roles: uniqueBy([...roles, ...typed]), repeated, tooLong: false };
+}
+
+const DEFAULT_ROLE_SUGGESTIONS = [
+  "Desenvolvedor Full Stack",
+  "Desenvolvedor Frontend",
+  "Desenvolvedor Backend",
+  "Desenvolvedor Júnior",
+  "Engenheiro de Software",
+];
+
+/** Sugestões: título do perfil, cargos das experiências e alguns comuns. */
+export function roleSuggestions(
+  document: Pick<ProfileDocument, "basics" | "experiences">,
+  roles: string[],
+  max = 8,
+): string[] {
+  const known = new Set(roles.map(roleKey));
+  return uniqueBy([
+    document.basics.headline ?? "",
+    ...document.experiences.map((item) => item.role),
+    ...DEFAULT_ROLE_SUGGESTIONS,
+  ])
+    .filter((value) => !known.has(roleKey(value)) && value.length <= 120)
+    .slice(0, max);
 }
 
 export function newDirection(): DirectionForm {

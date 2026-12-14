@@ -49,7 +49,7 @@ const PROFILE_QUERY_KEY = ["profile"] as const;
 const NAV_ITEMS = [
   { id: "profile-import", label: "Importar dados" },
   { id: "profile-basics", label: "Dados pessoais" },
-  { id: "profile-directions", label: "Direcionamentos" },
+  { id: "profile-directions", label: "Cargos-alvo" },
   { id: "profile-preferences", label: "Preferências" },
   { id: "profile-experiences", label: "Experiência" },
   { id: "profile-projects", label: "Projetos" },
@@ -134,7 +134,10 @@ function useActiveSection(ready: boolean) {
 function sectionCount(document: ProfileDocument, id: string): number | null {
   switch (id) {
     case "profile-directions":
-      return document.directions.length;
+      return document.directions.reduce(
+        (total, direction) => total + direction.roles.length,
+        0,
+      );
     case "profile-experiences":
       return document.experiences.length;
     case "profile-projects":
