@@ -2873,3 +2873,59 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
+
+.settings-backups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.settings-backup-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-protect {
+  margin-top: 12px;
+}
+
+.settings-password-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin-top: 8px;
+}
+
+.recovery-page {
+  display: flex;
+  justify-content: center;
+  padding: 48px 24px;
+  min-height: 100vh;
+}
+
+.recovery-card {
+  max-width: 640px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.recovery-reason {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  color: var(--danger, #b42318);
+}
+
+.recovery-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}

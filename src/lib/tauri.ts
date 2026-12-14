@@ -323,8 +323,20 @@ export type ImportSummary = {
 export type RestoreResult = { counts: DataCounts; safetyBackup: string };
 
 /** Abre o diálogo nativo de salvar; `null` quando o usuário cancela. */
-export function exportData() {
-  return invoke<ExportSummary | null>("export_data");
+/** Com senha (mínimo 8 caracteres), o arquivo sai cifrado. */
+export function exportData(password?: string) {
+  return invoke<ExportSummary | null>("export_data", {
+    password: password || null,
+  });
+}
+
+/** Segunda etapa da importação de um backup protegido por senha. */
+export function unlockDataImport(password: string) {
+  return invoke<ImportSummary>("unlock_data_import", { password });
+}
+
+export function cancelLockedImport() {
+  return invoke<void>("cancel_locked_import");
 }
 
 /** Abre o diálogo nativo, valida o arquivo e devolve o resumo; não altera dados. */
@@ -334,6 +346,68 @@ export function inspectDataImport() {
 
 export function confirmDataImport(token: string) {
   return invoke<RestoreResult>("confirm_data_import", { token });
+}
+
+export type BackupFile = {
+  name: string;
+  origin: "auto" | "manual";
+  createdAt: number;
+  bytes: number;
+};
+
+export type BackupStatus = {
+  autoEnabled: boolean;
+  lastAutoAt: number | null;
+  lastError: string | null;
+  backups: BackupFile[];
+  keep: number;
+};
+
+export function getBackupStatus() {
+  return invoke<BackupStatus>("get_backup_status");
+}
+
+export function setAutoBackup(enabled: boolean) {
+  return invoke<boolean>("set_auto_backup", { enabled });
+}
+
+export function createBackupNow() {
+  return invoke<BackupFile>("create_backup_now");
+}
+
+/** Prepara a restauração de um backup da pasta (confirmar com o token). */
+export function inspectLocalBackup(name: string) {
+  return invoke<ImportSummary>("inspect_local_backup", { name });
+}
+
+export type RecoveryOption = {
+  kind: "backup" | "snapshot";
+  name: string;
+  createdAt: number;
+  bytes: number;
+};
+
+export type RecoveryStatus = {
+  active: boolean;
+  reason: string | null;
+  options: RecoveryOption[];
+};
+
+/** Fora do app Tauri (ou com o banco normal), `active` é falso. */
+export async function getRecoveryStatus(): Promise<RecoveryStatus> {
+  try {
+    return await invoke<RecoveryStatus>("get_recovery_status");
+  } catch {
+    return { active: false, reason: null, options: [] };
+  }
+}
+
+export function restoreInRecovery(name: string) {
+  return invoke<void>("restore_in_recovery", { name });
+}
+
+export function openDataFolder() {
+  return invoke<void>("open_data_folder");
 }
 
 export function cancelDataImport(token: string) {
@@ -389,6 +463,7 @@ export type SchedulerStatus = {
   cycleTotal: number;
   /** Vagas novas na última rodada concluída. */
   lastCycleNew: number;
+  quotaFull: boolean;
 };
 
 export function getSchedulerStatus(): Promise<SchedulerStatus> {

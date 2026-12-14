@@ -12,6 +12,7 @@ const status = (over = {}) => ({
   cycleDone: 0,
   cycleTotal: 0,
   lastCycleNew: 0,
+  quotaFull: false,
   ...over,
 });
 
@@ -64,5 +65,15 @@ describe("refreshView", () => {
     const view = refreshView(status({ lastCycleAt: 250, offline: true }), 200);
     expect(view.kind).toBe("offline");
     expect(view.label).toContain("Sem conexão");
+  });
+
+  test("full quota explains why nothing is collected", () => {
+    const view = refreshView(status({ quotaFull: true }), null);
+    expect(view.kind).toBe("quota");
+    expect(refreshView(status({ quotaFull: true }), 50).kind).toBe("quota");
+    // Uma coleta já em andamento continua mostrando o progresso.
+    expect(
+      refreshView(status({ quotaFull: true, runningSource: "X" }), 200).kind,
+    ).toBe("running");
   });
 });

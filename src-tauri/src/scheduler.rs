@@ -47,6 +47,9 @@ pub struct SchedulerStatus {
     pub cycle_total: i64,
     /// Vagas vistas pela primeira vez na última rodada concluída.
     pub last_cycle_new: i64,
+    /// Cota de dados gerenciados cheia: coletas e backups automáticos param
+    /// até liberar espaço (nada é apagado para abrir espaço).
+    pub quota_full: bool,
 }
 
 #[derive(Default)]
@@ -361,6 +364,36 @@ async fn cycle(app: &AppHandle, trigger: &'static str) {
         return;
     };
     daily_cleanup(&state, &scheduler).await;
+    let root = state.app_data_dir.clone();
+    let full = tokio::task::spawn_blocking(move || crate::storage::quota_full(&root))
+        .await
+        .unwrap_or(false);
+    let was_full = scheduler.with(|inner| std::mem::replace(&mut inner.status.quota_full, full));
+    if full {
+        // Crescimento não essencial fica bloqueado; um pedido explícito
+        // termina na hora, e a tela explica o motivo.
+        let explicit = scheduler.with(|inner| std::mem::take(&mut inner.force));
+        if explicit || !was_full {
+            let now = now_millis();
+            scheduler.with(|inner| {
+                if explicit {
+                    inner.status.last_cycle_at = Some(now);
+                    inner.status.last_cycle_new = 0;
+                }
+                inner.status.cycle_done = 0;
+                inner.status.cycle_total = 0;
+            });
+            emit(app, &scheduler);
+        }
+        return;
+    }
+    // Backup automático diário (meta de 7). Falha fica registrada e não
+    // impede a coleta.
+    if let Some(result) = crate::backups::daily(&state, now_millis()).await {
+        if result.is_ok() {
+            let _ = app.emit("storage:changed", serde_json::Value::Null);
+        }
+    }
     let pool = &state.database;
     let paused = paused_until(pool).await.unwrap_or(None);
     let active = active_sources(pool).await;

@@ -63,6 +63,10 @@ pub enum TransferError {
     Dialog,
     #[error("Falha interna ao processar o backup.")]
     Task(#[from] tokio::task::JoinError),
+    #[error("Este backup é protegido por senha.")]
+    PasswordRequired,
+    #[error("{0}")]
+    Crypto(#[from] crate::backup_crypto::CryptoError),
 }
 
 impl From<zip::result::ZipError> for TransferError {
@@ -111,6 +115,14 @@ impl From<TransferError> for TransferIpcError {
             TransferError::Database(_) | TransferError::Migration(_) => ("database_error", true),
             TransferError::Dialog => ("dialog_unavailable", true),
             TransferError::Task(_) => ("internal_error", true),
+            TransferError::PasswordRequired => ("password_required", false),
+            TransferError::Crypto(crate::backup_crypto::CryptoError::WeakPassword) => {
+                ("weak_password", false)
+            }
+            TransferError::Crypto(crate::backup_crypto::CryptoError::WrongPasswordOrCorrupted) => {
+                ("wrong_password", false)
+            }
+            TransferError::Crypto(_) => ("not_a_backup", false),
         };
         Self {
             code,
@@ -122,21 +134,21 @@ impl From<TransferError> for TransferIpcError {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Manifest {
+pub(crate) struct Manifest {
     format: String,
     format_version: u32,
     app_version: String,
     schema_version: i64,
-    created_at: i64,
-    database: ManifestDatabase,
+    pub(crate) created_at: i64,
+    pub(crate) database: ManifestDatabase,
     counts: DataCounts,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ManifestDatabase {
+pub(crate) struct ManifestDatabase {
     entry: String,
-    bytes: u64,
+    pub(crate) bytes: u64,
     sha256: String,
 }
 
@@ -199,12 +211,62 @@ pub struct PendingRestore {
 pub async fn export_data(
     app: AppHandle,
     state: State<'_, AppState>,
+    password: Option<String>,
 ) -> Result<Option<ExportSummary>, TransferIpcError> {
+    let password = password.filter(|value| !value.is_empty());
+    if let Some(password) = &password {
+        crate::backup_crypto::validate_password(password).map_err(TransferError::from)?;
+    }
     let suggested = format!("scout-dados-{}.{BACKUP_EXTENSION}", today_label());
     let Some(destination) = pick_path(&app, Some(suggested)).await? else {
         return Ok(None);
     };
-    Ok(Some(export_to(&state, &destination).await?))
+    match password {
+        None => Ok(Some(export_to(&state, &destination).await?)),
+        Some(password) => Ok(Some(
+            export_encrypted(&state, &destination, password).await?,
+        )),
+    }
+}
+
+/// Exporta para um temporário e cifra com a senha; o arquivo em claro nunca
+/// fica no destino e é apagado ao final.
+pub(crate) async fn export_encrypted(
+    state: &AppState,
+    destination: &Path,
+    password: String,
+) -> Result<ExportSummary, TransferError> {
+    let staging_dir = state.app_data_dir.join("temp");
+    std::fs::create_dir_all(&staging_dir)?;
+    let plain = staging_dir.join(format!("export-{}.{BACKUP_EXTENSION}", unique_stamp()));
+    let result = async {
+        let summary = export_to(state, &plain).await?;
+        bootstrap::ensure_growth_room(&state.app_data_dir, summary.bytes).await?;
+        let partial = destination.with_extension(format!("{BACKUP_EXTENSION}.partial"));
+        let (source, target, final_path) =
+            (plain.clone(), partial.clone(), destination.to_path_buf());
+        let bytes = tokio::task::spawn_blocking(move || {
+            let sealed = crate::backup_crypto::encrypt_file(&source, &target, &password);
+            if let Err(error) = sealed {
+                let _ = std::fs::remove_file(&target);
+                return Err(TransferError::from(error));
+            }
+            if final_path.exists() {
+                std::fs::remove_file(&final_path)?;
+            }
+            std::fs::rename(&target, &final_path)?;
+            Ok::<_, TransferError>(std::fs::metadata(&final_path)?.len())
+        })
+        .await??;
+        Ok(ExportSummary {
+            file_name: file_name(destination),
+            bytes,
+            counts: summary.counts,
+        })
+    }
+    .await;
+    let _ = std::fs::remove_file(&plain);
+    result
 }
 
 #[tauri::command]
@@ -215,7 +277,71 @@ pub async fn inspect_data_import(
     let Some(source) = pick_path(&app, None).await? else {
         return Ok(None);
     };
+    *lock_locked(&state) = None;
+    let check = source.clone();
+    let encrypted = tokio::task::spawn_blocking(move || crate::backup_crypto::is_encrypted(&check))
+        .await
+        .map_err(TransferError::from)?
+        .map_err(TransferError::from)?;
+    if encrypted {
+        // Guarda só o caminho escolhido no diálogo; a tela pede a senha.
+        *lock_locked(&state) = Some(source);
+        return Err(TransferError::PasswordRequired.into());
+    }
     Ok(Some(stage_import(&state, &source).await?))
+}
+
+/// Segunda etapa da importação de um arquivo protegido: decifra numa cópia
+/// temporária (apagada no fim) e segue o fluxo normal de conferência.
+#[tauri::command]
+pub async fn unlock_data_import(
+    state: State<'_, AppState>,
+    password: String,
+) -> Result<ImportSummary, TransferIpcError> {
+    let Some(source) = lock_locked(&state).clone() else {
+        return Err(TransferError::UnknownToken.into());
+    };
+    let summary = stage_encrypted(&state, &source, password).await?;
+    *lock_locked(&state) = None;
+    Ok(summary)
+}
+
+#[tauri::command]
+pub async fn cancel_locked_import(state: State<'_, AppState>) -> Result<(), TransferIpcError> {
+    *lock_locked(&state) = None;
+    Ok(())
+}
+
+pub(crate) async fn stage_encrypted(
+    state: &AppState,
+    source: &Path,
+    password: String,
+) -> Result<ImportSummary, TransferError> {
+    let bytes = std::fs::metadata(source)?.len();
+    bootstrap::ensure_growth_room(&state.app_data_dir, bytes).await?;
+    let staging_dir = state.app_data_dir.join("temp");
+    std::fs::create_dir_all(&staging_dir)?;
+    let plain = staging_dir.join(format!("import-{}.{BACKUP_EXTENSION}", unique_stamp()));
+    let result = async {
+        let (from, to) = (source.to_path_buf(), plain.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::backup_crypto::decrypt_file(&from, &to, &password)
+        })
+        .await??;
+        let mut summary = stage_import(state, &plain).await?;
+        summary.file_name = file_name(source);
+        Ok(summary)
+    }
+    .await;
+    let _ = std::fs::remove_file(&plain);
+    result
+}
+
+fn lock_locked(state: &AppState) -> std::sync::MutexGuard<'_, Option<PathBuf>> {
+    state
+        .locked_import
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[tauri::command]
@@ -455,8 +581,13 @@ fn open_archive(source: &Path) -> Result<zip::ZipArchive<std::fs::File>, Transfe
     Ok(archive)
 }
 
+/// Data de criação de um backup, lendo só o manifesto (validado).
+pub(crate) fn backup_created_at(source: &Path) -> Result<i64, TransferError> {
+    read_manifest(source).map(|manifest| manifest.created_at)
+}
+
 /// Lê e valida o manifesto (formato, versão do formato e tamanho declarado).
-fn read_manifest(source: &Path) -> Result<Manifest, TransferError> {
+pub(crate) fn read_manifest(source: &Path) -> Result<Manifest, TransferError> {
     let mut archive = open_archive(source)?;
 
     let manifest: Manifest = {
@@ -484,7 +615,7 @@ fn read_manifest(source: &Path) -> Result<Manifest, TransferError> {
 }
 
 /// Extrai o banco com limite real de bytes e confere o SHA-256 do manifesto.
-fn extract_database(
+pub(crate) fn extract_database(
     source: &Path,
     staging: &Path,
     expected: &ManifestDatabase,
@@ -517,7 +648,7 @@ fn extract_database(
 
 /// Verifica integridade e histórico de migrations do snapshot e o atualiza
 /// para o schema atual. Retorna `true` quando precisou migrar.
-async fn prepare_snapshot(staging: &Path) -> Result<bool, TransferError> {
+pub(crate) async fn prepare_snapshot(staging: &Path) -> Result<bool, TransferError> {
     let snapshot = open_snapshot(staging, false).await?;
     let outcome = async {
         let integrity: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
@@ -892,7 +1023,7 @@ fn discard_pending(state: &AppState, token: Option<&str>) {
     }
 }
 
-fn remove_database_files(path: &Path) {
+pub(crate) fn remove_database_files(path: &Path) {
     let _ = std::fs::remove_file(path);
     for suffix in ["-wal", "-shm", "-journal"] {
         let mut sidecar = path.as_os_str().to_owned();
@@ -908,7 +1039,9 @@ pub(crate) fn clean_stale_staging(app_data_dir: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if (name.starts_with(STAGING_PREFIX) || name.starts_with("export-"))
+        if (name.starts_with(STAGING_PREFIX)
+            || name.starts_with("export-")
+            || name.starts_with("import-"))
             && entry
                 .file_type()
                 .map(|kind| kind.is_file())
@@ -937,7 +1070,7 @@ fn now_millis() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
-fn unique_stamp() -> u128 {
+pub(crate) fn unique_stamp() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

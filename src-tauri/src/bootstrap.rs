@@ -9,9 +9,9 @@ pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migratio
 
 #[derive(Debug, thiserror::Error)]
 pub enum BootstrapError {
-    #[error("nÃ£o foi possÃvel preparar os diretÃ³rios de dados")]
+    #[error("Não foi possível preparar as pastas de dados do Scout.")]
     Directory(#[from] std::io::Error),
-    #[error("nÃ£o foi possÃvel abrir o banco local")]
+    #[error("Não foi possível abrir o banco local.")]
     Database(#[from] sqlx::Error),
     #[error("Falha ao validar ou aplicar migrations locais. Preserve o banco e consulte o diagnóstico de inicialização antes de tentar novamente.")]
     Migration(#[from] sqlx::migrate::MigrateError),
@@ -19,14 +19,16 @@ pub enum BootstrapError {
     MigrationVersionMismatch { version: i64 },
     #[error("Há boards duplicados para o mesmo adapter. A migration foi interrompida sem remover registros; revise os dados antes de tentar novamente.")]
     DuplicateBoards,
-    #[error("diretÃ³rio local do aplicativo indisponÃvel")]
+    #[error("A pasta de dados do aplicativo não está disponível.")]
     AppData(#[from] tauri::Error),
-    #[error("espaÃ§o insuficiente para proteger o banco antes da migration: {0}")]
+    #[error("Espaço insuficiente para proteger o banco antes da migration: {0}")]
     InsufficientSpace(String),
-    #[error("o snapshot prÃ©-migration nÃ£o passou na verificaÃ§Ã£o de integridade")]
+    #[error("O snapshot pré-migration não passou na verificação de integridade.")]
     InvalidSnapshot,
-    #[error("nÃ£o foi possÃvel concluir a verificaÃ§Ã£o de espaÃ§o em disco")]
+    #[error("Não foi possível concluir a verificação de espaço em disco.")]
     BlockingTask(#[from] tokio::task::JoinError),
+    #[error("O banco local não passou na verificação de integridade. Ele foi preservado sem alterações.")]
+    Corrupted,
 }
 
 const DATA_DIRECTORIES: &[&str] = &[
@@ -48,12 +50,16 @@ const DATA_DIRECTORIES: &[&str] = &[
 pub(crate) const MANAGED_DATA_LIMIT: u64 = 5_000_000_000;
 const MIGRATION_RESERVE: u64 = 64 * 1024 * 1024;
 
-pub async fn initialize(app: &AppHandle) -> Result<AppState, BootstrapError> {
+pub fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, BootstrapError> {
     let app_data_dir = app.path().app_local_data_dir()?;
     // Development runs never open the installed application's live data directory.
     #[cfg(debug_assertions)]
     let app_data_dir = app_data_dir.join("dev");
-    initialize_at(&app_data_dir).await
+    Ok(app_data_dir)
+}
+
+pub async fn initialize(app: &AppHandle) -> Result<AppState, BootstrapError> {
+    initialize_at(&data_dir(app)?).await
 }
 
 pub(crate) async fn initialize_at(app_data_dir: &Path) -> Result<AppState, BootstrapError> {
@@ -80,6 +86,17 @@ async fn initialize_at_with_available_space(
         .max_connections(4)
         .connect_with(options)
         .await?;
+    if existing_database {
+        // Banco danificado nunca é recriado nem migrado: o app abre em modo
+        // de recuperação e o arquivo fica como está.
+        let check: Result<Vec<String>, _> = sqlx::query_scalar("PRAGMA quick_check")
+            .fetch_all(&database)
+            .await;
+        if !matches!(check.as_deref(), Ok([ok]) if ok == "ok") {
+            database.close().await;
+            return Err(BootstrapError::Corrupted);
+        }
+    }
     let migrations_pending = has_pending_migrations(&database).await?;
     if existing_database && migrations_pending {
         backup_before_migration(&database, app_data_dir, available_space_override).await?;
@@ -97,6 +114,7 @@ async fn initialize_at_with_available_space(
         collecting_sources: std::sync::Mutex::new(std::collections::HashSet::new()),
         public_boards_domain: tokio::sync::Semaphore::new(1),
         pending_restore: std::sync::Mutex::new(None),
+        locked_import: std::sync::Mutex::new(None),
     })
 }
 
