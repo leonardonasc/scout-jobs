@@ -10,6 +10,7 @@ import {
   getSourceCatalog,
 } from "@/lib/tauri";
 import {
+  coverageNote,
   defaultSelection,
   groupEntries,
   missingProfile,
@@ -47,6 +48,11 @@ function SourceOption({
           <small className="settings-toggle-note">
             {entry.description} Consulta {hours(entry.intervalSeconds)}.
           </small>
+          {coverageNote(entry) && (
+            <small className="settings-toggle-note find-coverage">
+              {coverageNote(entry)}
+            </small>
+          )}
           {entry.terms && (
             <small className="settings-toggle-note">
               Termos de uso: {entry.terms}

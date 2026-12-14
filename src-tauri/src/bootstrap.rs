@@ -105,6 +105,8 @@ async fn initialize_at_with_available_space(
         ensure_source_boards_unique(&database).await?;
     }
     MIGRATOR.run(&database).await.map_err(map_migration_error)?;
+    // Classificação "Somente Brasil" das vagas guardadas (idempotente).
+    crate::brazil::backfill(&database).await?;
 
     Ok(AppState {
         database,

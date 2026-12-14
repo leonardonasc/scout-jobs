@@ -2,9 +2,21 @@ import type { CatalogEntry, SourceCatalog } from "@/lib/tauri";
 
 /** Fontes marcadas ao abrir: todas do catálogo que ainda não estão ativas. */
 export function defaultSelection(catalog: SourceCatalog): Set<string> {
+  // Fontes globais (quase só vagas de fora) não vêm marcadas.
   return new Set(
-    catalog.entries.filter((entry) => !entry.active).map((entry) => entry.key),
+    catalog.entries
+      .filter((entry) => !entry.active && entry.brazilCoverage !== "global")
+      .map((entry) => entry.key),
   );
+}
+
+/** Aviso curto sobre a cobertura no Brasil (null quando é só Brasil). */
+export function coverageNote(entry: CatalogEntry): string | null {
+  if (entry.brazilCoverage === "global")
+    return 'Quase só vagas de fora do Brasil; com o filtro "Somente Brasil" sobra muito pouco.';
+  if (entry.brazilCoverage === "mixed")
+    return 'Brasil e exterior: com "Somente Brasil", só as do Brasil aparecem.';
+  return null;
 }
 
 export function groupEntries(entries: CatalogEntry[]) {

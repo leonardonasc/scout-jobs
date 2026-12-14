@@ -211,7 +211,20 @@ export function listJobs(
   });
 }
 
-export type HiddenJobs = { hidden: number; incomplete: number };
+export type HiddenJobs = {
+  hidden: number;
+  incomplete: number;
+  outsideBrazil: number;
+};
+
+/** "Somente Brasil (estrito)": ligado por padrão. */
+export function getBrazilOnly(): Promise<boolean> {
+  return invoke<boolean>("get_brazil_only");
+}
+
+export function setBrazilOnly(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_brazil_only", { enabled });
+}
 
 /** Vagas que só o corte de compatibilidade está escondendo. */
 export function countHiddenJobs(
@@ -507,6 +520,7 @@ export type CatalogEntry = {
   description: string;
   terms: string | null;
   intervalSeconds: number;
+  brazilCoverage: "brazil" | "mixed" | "global";
   registered: boolean;
   active: boolean;
 };

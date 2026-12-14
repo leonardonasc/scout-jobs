@@ -3019,3 +3019,10 @@ h1 {
 .main-area:focus {
   outline: none;
 }
+
+.brazil-only-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-direction: row;
+}

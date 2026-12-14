@@ -5,7 +5,8 @@ import {
   selectionSummary,
 } from "./findModel.ts";
 
-const entry = (key, kind, active = false) => ({
+const entry = (key, kind, active = false, brazilCoverage = "brazil") => ({
+  brazilCoverage,
   key,
   name: key,
   kind,
@@ -24,15 +25,16 @@ const catalog = {
   searchTerms: ["full stack developer"],
   skills: ["React"],
   entries: [
-    entry("himalayas", "api"),
-    entry("remotive", "api", true),
-    entry("gh-vtex", "company"),
+    entry("himalayas", "api", false, "mixed"),
+    entry("remotive", "api", true, "global"),
+    entry("gh-vtex", "company", false, "mixed"),
     entry("gh-inter", "company"),
+    entry("gh-gitlab", "company", false, "global"),
   ],
 };
 
 describe("assistente de fontes", () => {
-  test("marca o que ainda não está ativo", () => {
+  test("marca o que ainda não está ativo, menos as fontes globais", () => {
     expect([...defaultSelection(catalog)]).toEqual([
       "himalayas",
       "gh-vtex",

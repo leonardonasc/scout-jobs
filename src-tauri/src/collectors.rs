@@ -192,7 +192,7 @@ fn country_mentions(location: &str) -> Vec<String> {
         .collect()
 }
 
-fn explicitly_restricted_outside_brazil(text: &str) -> bool {
+pub(crate) fn explicitly_restricted_outside_brazil(text: &str) -> bool {
     contains_any(
         text,
         &[
@@ -282,7 +282,7 @@ fn semantic_tokens(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn normalize_text(value: &str) -> String {
+pub(crate) fn normalize_text(value: &str) -> String {
     value
         .trim()
         .to_lowercase()
