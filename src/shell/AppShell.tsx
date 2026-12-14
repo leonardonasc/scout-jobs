@@ -3,6 +3,7 @@ import { Command, Monitor, Moon, Sun, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { CommandPalette, type PaletteAction } from "./CommandPalette";
 import { NAV_ITEMS, navItemFor } from "./navigation";
+import { UpdateBadge } from "./UpdateBadge";
 
 type Theme = "system" | "light" | "dark";
 
@@ -131,6 +132,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
           </nav>
           <div className="topbar-actions">
+            <UpdateBadge />
             <button
               type="button"
               className="palette-trigger"

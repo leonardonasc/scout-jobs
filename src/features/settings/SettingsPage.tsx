@@ -25,6 +25,7 @@ import {
 } from "../../lib/tauri";
 import { BackgroundCard } from "./BackgroundCard";
 import { StorageCard } from "./StorageCard";
+import { UpdatesCard } from "./UpdatesCard";
 
 const ROWS: { key: Exclude<keyof DataCounts, "profileName">; label: string }[] =
   [
@@ -249,8 +250,12 @@ export function SettingsPage() {
                   <li key={file.name} className="settings-backup-row">
                     <span>
                       {formatDate(file.createdAt)} ·{" "}
-                      {file.origin === "auto" ? "automático" : "manual"} ·{" "}
-                      {formatBytes(file.bytes)}
+                      {file.origin === "auto"
+                        ? "automático"
+                        : file.origin === "update"
+                          ? "antes de atualizar"
+                          : "manual"}{" "}
+                      · {formatBytes(file.bytes)}
                     </span>
                     <Button
                       className="link-button"
@@ -415,6 +420,8 @@ export function SettingsPage() {
       </section>
 
       <BackgroundCard />
+
+      <UpdatesCard />
 
       <StorageCard />
 

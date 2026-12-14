@@ -281,3 +281,18 @@ Pedido do usuário (14/12/2026): "o app recebe meu currículo e já busca vagas 
   - Build release de cerca de 11 min nesta máquina. O instalador não é assinado (aviso do SmartScreen) e nada foi publicado.
 - **Pendente, decisão do usuário:** atualização automática (Tauri updater). Exige um par de chaves de assinatura guardado fora do repositório e um canal de publicação, como GitHub Releases. Até lá, a atualização é manual: rodar o instalador novo preserva os dados.
 - **Não verificado:** instalação num Windows limpo e leitores de tela reais.
+
+## Registro — Atualização automática (14/12/2026)
+O usuário escolheu "Configurar atualização automática". O card dizia que publicar a versão continua sendo um passo dele.
+- **Plugin:** oficial `tauri-plugin-updater` 2.14.1 (Apache-2.0 OR MIT). Acrescenta só `minisign-verify`, `tar`, `filetime` e alguns crates de sistema, sem telemetria.
+- **Sem acesso pelo React:** o React não chama o plugin, então a capability do frontend não ganhou permissão nova. Ele usa quatro comandos Rust próprios: `get_update_settings`, `set_update_check_on_start`, `check_for_updates` e `install_update`.
+- **CSP e allowlist HTTP:** a CSP não mudou, porque a rede passa pelo Rust.
+- **Endpoint:** `https://github.com/leonardonasc/scout-jobs/releases/latest/download/latest.json` (repositório público). A requisição não leva dados do usuário.
+- **Assinatura:** cada atualização precisa da assinatura minisign da chave do projeto. Com `requireSignedVersion`, a assinatura também precisa trazer a versão anunciada, o que bloqueia rebaixar para uma versão antiga assinada.
+  - A chave privada fica em `C:\Users\Leonardo\.scout-signing\`, fora do repositório; só a chave pública está no `tauri.conf.json`.
+  - Os artefatos do updater só são gerados com `tauri.release.conf.json`. Assim, o build comum não exige a chave.
+- **Verificar ao abrir:** ligado por padrão, no máximo uma vez a cada 24 h (`app_metadata` `updates.check_on_start` e `updates.last_check_ms`). Desliga em Configurações. Falha nessa checagem fica em silêncio. Se achar versão nova, só mostra o aviso no topo e o card.
+- **Instalar:** só pelo clique da pessoa, depois de uma confirmação. Antes, o app grava um backup de origem "update", que entra na retenção normal dos 7 mais recentes. Se o backup falhar, não instala. Depois baixa com progresso, confere a assinatura e roda o NSIS em modo passivo, que fecha e reabre o app.
+- **Erros mostrados:** offline, sem release, assinatura inválida, plataforma não suportada e falha genérica. Os detalhes técnicos não aparecem na tela.
+- **Não implementado:** rollback automático do binário. Para voltar, a pessoa reinstala a versão anterior; os dados ficam e o backup de antes da atualização está na lista.
+- **Publicação:** passo a passo em `docs/RELEASING.md`. O workflow `.github/workflows/release.yml` é manual (workflow_dispatch), cria a release como rascunho e depende de secrets que o dono cadastra. Nenhuma release foi publicada e nenhum secret foi cadastrado.

@@ -10,7 +10,7 @@ Aplicativo desktop local-first para descobrir vagas, comparar requisitos com o p
 2. Se o computador não tiver o WebView2 (o Windows 11 já tem), o instalador baixa e instala o runtime da Microsoft. Para isso precisa de internet nessa hora.
 3. Abra o Scout pelo menu Iniciar. A Visão geral mostra os primeiros passos: preencher o perfil (ou importar o currículo), escolher as fontes de vagas e ver as vagas compatíveis.
 
-O instalador ainda não tem assinatura de código: o Windows SmartScreen pode avisar "editor desconhecido" ("Mais informações" → "Executar assim mesmo"). A atualização automática não existe ainda. Para atualizar, rode o instalador da versão nova por cima; os dados são preservados.
+O instalador ainda não tem assinatura de código: o Windows SmartScreen pode avisar "editor desconhecido" ("Mais informações" → "Executar assim mesmo"). Atualizações: em Configurações > Atualizações, "Verificar atualizações" consulta o GitHub do projeto. Por padrão, o Scout também verifica ao abrir, no máximo uma vez por dia; dá para desligar. Quando há versão nova, ele mostra as notas e só instala depois do seu clique. Antes de instalar, faz um backup dos dados. Rodar o instalador novo por cima também funciona, e os dados são preservados. Como publicar uma versão: [docs/RELEASING.md](docs/RELEASING.md).
 
 Para desinstalar, use "Aplicativos instalados" do Windows. O desinstalador do Tauri mantém os dados em `%LOCALAPPDATA%\app.scout.jobs`, a menos que você marque a opção de apagar os dados do aplicativo. Exporte um backup antes de marcar essa opção.
 
