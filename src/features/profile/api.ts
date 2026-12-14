@@ -164,8 +164,7 @@ export type ProfileSection =
 export type ProfileWrite =
   | { kind: "basics"; basics: ProfileBasics }
   | { kind: "preferences"; preferences: JobPreferences }
-  | { kind: "section"; section: ProfileSection }
-  | { kind: "seniority"; seniority: Seniority | null };
+  | { kind: "section"; section: ProfileSection };
 
 export const PROFILE_CHANGED_EVENT = "profile:changed";
 
@@ -193,8 +192,6 @@ export function saveProfile(
         expectedRevision,
         section: write.section,
       });
-    case "seniority":
-      return saveProfileBundle(expectedRevision, [write]);
   }
 }
 
@@ -221,7 +218,6 @@ export type BasicsProposal = {
   github: string | null;
   portfolio: string | null;
   website: string | null;
-  seniority: Seniority | null;
 };
 
 export type ImportProposal = {

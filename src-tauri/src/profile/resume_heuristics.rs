@@ -1233,60 +1233,6 @@ fn parse_certifications(lines: &[String]) -> Vec<Certification> {
         .collect()
 }
 
-/// Senioridade escrita no título profissional ou, sem ela, no cargo da
-/// experiência atual (ou da mais recente). Só palavras explícitas.
-pub fn explicit_seniority(headline: Option<&str>, experiences: &[Experience]) -> Option<String> {
-    let mut recent = experiences.iter().collect::<Vec<_>>();
-    recent.sort_by(|a, b| {
-        b.is_current
-            .cmp(&a.is_current)
-            .then_with(|| b.start_date.cmp(&a.start_date))
-    });
-    headline
-        .and_then(seniority_word)
-        .or_else(|| recent.first().and_then(|exp| seniority_word(&exp.role)))
-}
-
-fn seniority_word(text: &str) -> Option<String> {
-    let folded = crate::matching::text::fold(text);
-    let words = folded
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>();
-    let has = |options: &[&str]| words.iter().any(|word| options.contains(word));
-    let value = if has(&[
-        "estagio",
-        "estagiario",
-        "estagiaria",
-        "intern",
-        "internship",
-    ]) {
-        "internship"
-    } else if has(&["trainee"]) {
-        "trainee"
-    } else if has(&["junior", "jr"]) {
-        "junior"
-    } else if has(&["pleno", "plena", "mid"]) {
-        "mid"
-    } else if has(&["senior", "sr"]) {
-        "senior"
-    } else if has(&[
-        "lead",
-        "lider",
-        "staff",
-        "principal",
-        "head",
-        "especialista",
-        "specialist",
-    ]) || folded.contains("tech lead")
-    {
-        "lead"
-    } else {
-        return None;
-    };
-    Some(value.to_owned())
-}
-
 pub fn propose_from_text(
     text: &str,
     title_hint: Option<&str>,
@@ -1323,7 +1269,6 @@ pub fn propose_from_text(
     ));
     educations.truncate(MAX_ITEMS * 2);
     let experiences = parse_experiences(&lines_of(&sections, Section::Experience), &mut estimated);
-    basics.seniority = explicit_seniority(basics.headline.as_deref(), &experiences);
     if estimated {
         warnings.push("Algumas datas tinham só o ano; o mês foi estimado.".into());
     }
@@ -1388,48 +1333,6 @@ github.com/pessoa-teste/scout
 Certificações
 Certificação Cloud - Provedor Y 05/2023
 ";
-
-    #[test]
-    fn seniority_comes_only_from_explicit_words() {
-        let exp = |role: &str, start: &str, current: bool| Experience {
-            role: role.into(),
-            start_date: start.into(),
-            is_current: current,
-            ..Experience::default()
-        };
-        assert_eq!(
-            explicit_seniority(Some("Desenvolvedor Júnior"), &[]).as_deref(),
-            Some("junior")
-        );
-        assert_eq!(
-            explicit_seniority(
-                Some("Desenvolvedor Full Stack"),
-                &[
-                    exp("Estagiário de TI", "2020-01", false),
-                    exp("Dev Pleno", "2023-02", true)
-                ]
-            )
-            .as_deref(),
-            Some("mid")
-        );
-        assert_eq!(
-            explicit_seniority(Some("Analista Sr."), &[]).as_deref(),
-            Some("senior")
-        );
-        assert_eq!(
-            explicit_seniority(Some("Tech Lead"), &[]).as_deref(),
-            Some("lead")
-        );
-        assert_eq!(
-            explicit_seniority(Some("Desenvolvedora Full Stack"), &[]),
-            None
-        );
-        // O SAMPLE só diz "Júnior" numa experiência antiga: não vale.
-        assert_eq!(
-            propose_from_text(SAMPLE, None, Vec::new()).basics.seniority,
-            None
-        );
-    }
 
     #[test]
     fn sample_resume_yields_reviewable_proposal() {

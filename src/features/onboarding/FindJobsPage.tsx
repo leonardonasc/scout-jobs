@@ -14,7 +14,6 @@ import {
   groupEntries,
   missingProfile,
   selectionSummary,
-  senioritySummary,
 } from "./findModel";
 
 function hours(seconds: number) {
@@ -152,10 +151,6 @@ export function FindJobsPage() {
                   mais sobre você sai do computador.
                 </p>
               )}
-              <p className="activity-meta">
-                {senioritySummary(data)}{" "}
-                <Link to="/profile">Alterar em Meu contexto</Link>
-              </p>
               {data.skills.length > 0 && (
                 <p className="activity-meta">
                   Habilidades usadas para ordenar por compatibilidade:{" "}

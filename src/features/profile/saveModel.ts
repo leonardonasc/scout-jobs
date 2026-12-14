@@ -3,13 +3,10 @@ import type {
   ProfileBasics,
   ProfileSection,
   ProfileWrite,
-  Seniority,
 } from "./api.ts";
 
 export type ProfileBundle = {
   basics?: ProfileBasics;
-  /** Seletor do topo; os dados pessoais em lote não mexem na senioridade. */
-  seniority?: { value: Seniority | null };
   preferences?: JobPreferences;
   sections: ProfileSection[];
 };
@@ -19,8 +16,6 @@ export function toBundle(writes: readonly ProfileWrite[]): ProfileBundle {
   const bundle: ProfileBundle = { sections: [] };
   for (const write of writes) {
     if (write.kind === "basics") bundle.basics = write.basics;
-    else if (write.kind === "seniority")
-      bundle.seniority = { value: write.seniority };
     else if (write.kind === "preferences")
       bundle.preferences = write.preferences;
     else {

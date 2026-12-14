@@ -439,13 +439,12 @@ pub async fn save_basics(
 ) -> Result<i64> {
     let revision = bump_revision(conn, expected, now).await?;
     apply_basics(conn, basics).await?;
-    apply_seniority(conn, basics.seniority.as_deref()).await?;
     Ok(revision)
 }
 
 async fn apply_basics(conn: &mut SqliteConnection, basics: &ProfileBasics) -> Result<()> {
     sqlx::query(
-        "UPDATE profiles SET full_name = ?, headline = ?, summary = ?, email = ?, phone = ?, city = ?, region = ?, country_code = ?, links_json = ?, free_context = ?, visibility_json = ? WHERE id = ?",
+        "UPDATE profiles SET full_name = ?, headline = ?, summary = ?, email = ?, phone = ?, city = ?, region = ?, country_code = ?, links_json = ?, seniority = ?, free_context = ?, visibility_json = ? WHERE id = ?",
     )
     .bind(&basics.full_name)
     .bind(&basics.headline)
@@ -456,20 +455,12 @@ async fn apply_basics(conn: &mut SqliteConnection, basics: &ProfileBasics) -> Re
     .bind(&basics.region)
     .bind(&basics.country_code)
     .bind(encode(&basics.links)?)
+    .bind(&basics.seniority)
     .bind(&basics.free_context)
     .bind(encode(&basics.visibility)?)
     .bind(PROFILE_ID)
     .execute(&mut *conn)
     .await?;
-    Ok(())
-}
-
-async fn apply_seniority(conn: &mut SqliteConnection, seniority: Option<&str>) -> Result<()> {
-    sqlx::query("UPDATE profiles SET seniority = ? WHERE id = ?")
-        .bind(seniority)
-        .bind(PROFILE_ID)
-        .execute(&mut *conn)
-        .await?;
     Ok(())
 }
 
@@ -546,7 +537,6 @@ pub async fn save_bundle(
     conn: &mut SqliteConnection,
     expected: i64,
     basics: Option<&ProfileBasics>,
-    seniority: Option<Option<&str>>,
     preferences: Option<&JobPreferences>,
     sections: &[ProfileSection],
     now: i64,
@@ -554,9 +544,6 @@ pub async fn save_bundle(
     let revision = bump_revision(conn, expected, now).await?;
     if let Some(basics) = basics {
         apply_basics(conn, basics).await?;
-    }
-    if let Some(seniority) = seniority {
-        apply_seniority(conn, seniority).await?;
     }
     if let Some(preferences) = preferences {
         apply_preferences(conn, preferences, now).await?;

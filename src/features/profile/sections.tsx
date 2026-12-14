@@ -4,7 +4,6 @@ import {
   BriefcaseBusiness,
   Compass,
   FolderGit2,
-  Gauge,
   Languages as LanguagesIcon,
   Plus,
   SlidersHorizontal,
@@ -19,7 +18,6 @@ import type {
   ProfileBasics,
   ProfileDocument,
   ProfileWrite,
-  Seniority,
 } from "./api.ts";
 import {
   CheckboxGroup,
@@ -153,6 +151,7 @@ type BasicsForm = {
   github: string;
   portfolio: string;
   website: string;
+  seniority: string;
   freeContext: string;
   visibility: PersonalVisibility;
 };
@@ -171,6 +170,7 @@ function basicsToForm(value: ProfileBasics): BasicsForm {
     github: value.links.github ?? "",
     portfolio: value.links.portfolio ?? "",
     website: value.links.website ?? "",
+    seniority: value.seniority ?? "",
     freeContext: value.freeContext ?? "",
     visibility: value.visibility,
   };
@@ -193,69 +193,19 @@ function formToBasics(form: BasicsForm): ProfileBasics {
       portfolio: orNull(form.portfolio),
       website: orNull(form.website),
     },
-    // Senioridade tem seletor próprio no topo; o envio em lote a ignora aqui.
-    seniority: null,
+    seniority: orNull(form.seniority) as ProfileBasics["seniority"],
     freeContext: orNull(form.freeContext),
     visibility: form.visibility,
   };
-}
-
-// ---------------------------------------------------------------------------
-// Senioridade (topo da tela)
-// ---------------------------------------------------------------------------
-
-export function SenioritySection({
-  document,
-  save,
-  locked,
-  patch,
-}: SectionProps) {
-  const { draft, setDraft, dirty, reset, discard } = useDraft<string>(
-    () => document.basics.seniority ?? "",
-  );
-  useImportPatch(patch, (next) => {
-    const imported = next.basics.seniority;
-    if (imported) setDraft(imported);
-  });
-  return (
-    <SectionCard
-      id="profile-seniority"
-      title="Sua senioridade"
-      description="Usada na compatibilidade das vagas e no filtro da busca automática."
-      icon={<Gauge size={16} />}
-      dirty={dirty}
-      locked={locked}
-      onDiscard={discard}
-      onSubmit={async () => {
-        const sent = draft;
-        const result = await save({
-          kind: "seniority",
-          seniority: (sent === "" ? null : sent) as Seniority | null,
-        });
-        reset(result.basics.seniority ?? "", sent);
-      }}
-    >
-      <div className="profile-grid">
-        <SelectField
-          label="Nível atual"
-          value={draft}
-          onChange={setDraft}
-          options={PROFILE_SENIORITIES}
-          emptyLabel="Escolha sua senioridade"
-        />
-      </div>
-    </SectionCard>
-  );
 }
 
 export function BasicsSection({ document, save, locked, patch }: SectionProps) {
   const { draft, setDraft, dirty, reset, discard } = useDraft(() =>
     basicsToForm(document.basics),
   );
-  useImportPatch(patch, (next) => {
-    const { seniority: _seniority, ...basics } = next.basics;
-    setDraft((current) => ({ ...current, ...basics }));
-  });
+  useImportPatch(patch, (next) =>
+    setDraft((current) => ({ ...current, ...next.basics })),
+  );
   const set = (patch: Partial<BasicsForm>) =>
     setDraft((current) => ({ ...current, ...patch }));
   const setVisibility = (patch: Partial<PersonalVisibility>) =>
@@ -294,6 +244,13 @@ export function BasicsSection({ document, save, locked, patch }: SectionProps) {
           value={draft.headline}
           onChange={(headline) => set({ headline })}
           placeholder="Ex.: Desenvolvedor Full Stack"
+        />
+        <SelectField
+          label="Senioridade atual"
+          value={draft.seniority}
+          onChange={(seniority) => set({ seniority })}
+          options={PROFILE_SENIORITIES}
+          emptyLabel="Não informada"
         />
         <VisibilityField
           label="Privacidade do resumo"

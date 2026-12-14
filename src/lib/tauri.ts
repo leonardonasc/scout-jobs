@@ -427,8 +427,6 @@ export type SourceCatalog = {
   roles: string[];
   searchTerms: string[];
   skills: string[];
-  seniority: string | null;
-  seniorities: string[];
   entries: CatalogEntry[];
 };
 

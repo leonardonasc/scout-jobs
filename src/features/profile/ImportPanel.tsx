@@ -265,11 +265,11 @@ export function ImportPanel({
                       onChange={() => toggleBasics(index)}
                     />
                     <span>
-                      <strong>{item.label}:</strong> {item.importedLabel}
+                      <strong>{item.label}:</strong> {item.imported}
                       {item.conflict && (
                         <small className="profile-import-conflict">
-                          Substitui o valor atual “{item.currentLabel}”. Marque
-                          só se quiser trocar.
+                          Substitui o valor atual “{item.current}”. Marque só se
+                          quiser trocar.
                         </small>
                       )}
                     </span>
