@@ -55,6 +55,8 @@ export type JobListItem = {
   matchMissingInProfile: string[];
   matchEvaluatedCriteria: number | null;
   matchTotalCriteria: number | null;
+  /** Cargo-alvo que mais combina com o título (nulo em resultados antigos). */
+  matchBestRole: string | null;
 };
 
 export type MatchCriterion = {
@@ -90,6 +92,8 @@ export type MatchDetail = {
   requirements: MatchRequirement[];
   directions: { name: string; score: number | null; focusHits: string[] }[];
   bestDirection: string | null;
+  /** Cargo-alvo que mais combina com o título (ausente em resultados antigos). */
+  bestRole?: string | null;
   algorithmVersion: number;
   dictionaryVersion: number;
 };
