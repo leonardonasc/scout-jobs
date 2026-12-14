@@ -43,6 +43,9 @@ pub struct CatalogEntry {
     /// `global` (quase só vagas de fora). Globais não vêm marcadas.
     #[serde(default = "default_coverage")]
     pub brazil_coverage: String,
+    /// Só entra se a pessoa marcar (ex.: Gupy, sem API oficial).
+    #[serde(default)]
+    pub opt_in: bool,
 }
 
 fn default_coverage() -> String {
@@ -50,8 +53,13 @@ fn default_coverage() -> String {
 }
 
 pub fn catalog() -> Result<Catalog, IpcError> {
-    serde_json::from_str(CATALOG_JSON)
-        .map_err(|_| IpcError::invalid("O catálogo de fontes embutido está inválido."))
+    let mut catalog: Catalog = serde_json::from_str(CATALOG_JSON)
+        .map_err(|_| IpcError::invalid("O catálogo de fontes embutido está inválido."))?;
+    // Desligar a Gupy tira as empresas do catálogo de uma vez.
+    if !crate::collectors_gupy::ENABLED {
+        catalog.sources.retain(|entry| entry.adapter != "gupy");
+    }
+    Ok(catalog)
 }
 
 #[derive(Debug, Serialize)]
@@ -79,6 +87,8 @@ pub struct CatalogEntryView {
     pub terms: Option<String>,
     pub interval_seconds: i64,
     pub brazil_coverage: String,
+    pub opt_in: bool,
+    pub adapter: String,
     /// Já existe uma fonte com o mesmo endereço.
     pub registered: bool,
     pub active: bool,
@@ -205,6 +215,8 @@ pub async fn get_source_catalog(state: State<'_, AppState>) -> Result<CatalogVie
                 terms: entry.terms,
                 interval_seconds: entry.interval_seconds,
                 brazil_coverage: entry.brazil_coverage,
+                opt_in: entry.opt_in,
+                adapter: entry.adapter,
             }
         })
         .collect();
