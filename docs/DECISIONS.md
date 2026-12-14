@@ -242,3 +242,7 @@ Pedido do usuário (14/12/2026): "o app recebe meu currículo e já busca vagas 
 - **ICS.** RFC 5545 com UID estável (reexportar atualiza o evento no calendário), horários em UTC, escape e dobra de linhas, e `STATUS:CANCELLED` para cancelados. O arquivo vai para o local escolhido no diálogo nativo. Não há integração com Google/Outlook.
 - **Kanban acessível.** Arrastar e soltar com o mouse; pelo teclado, cada cartão tem botões de etapa anterior/próxima e uma lista de etapas. A tabela usa a mesma lista.
 - "Apagar perfil" não apaga candidaturas: elas não são dados do perfil.
+
+## Registro — correções após teste no app (14/12/2026)
+- **Compatibilidade mínima vale sempre.** Causa do bug: pela regra da Fase 4, vagas sem nota ou com cobertura abaixo de 50% ("análise incompleta") nunca eram escondidas. Por isso apareciam vagas abaixo de 50% com o corte ligado. A pedido do usuário, a regra mudou: com corte, só aparecem vagas com nota calculada ≥ corte e não inelegíveis. A tela mostra "N vagas ocultas pela compatibilidade mínima (X com análise incompleta ou sem nota)" e um atalho "Mostrar todas". O filtro e a contagem são feitos no SQL (`list_jobs` e `count_hidden_jobs`) e compartilham as mesmas condições.
+- **Ordenar vagas.** `list_jobs` aceita `sort`: compatibilidade maior primeiro (padrão), menor primeiro, mais recentes e empresa (A–Z). Vagas sem nota ficam no fim nas ordens por compatibilidade. O desempate é pela data de descoberta e pelo id. A escolha fica salva neste computador. Só "Mais recentes" agrupa a lista por dia.

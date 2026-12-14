@@ -50,7 +50,7 @@ export const EMPTY_TEXT: Record<EmptyReason, { title: string; body: string }> =
     },
     "min-score": {
       title: "Nenhuma vaga acima da compatibilidade mínima",
-      body: "Reduza a compatibilidade mínima ou escolha “Mostrar todas”. Vagas com análise incompleta nunca são escondidas.",
+      body: "Reduza a compatibilidade mínima ou escolha “Mostrar todas”. O corte vale para todas as vagas, inclusive as com análise incompleta ou ainda sem nota.",
     },
     "no-sources": {
       title: "Nenhuma fonte de vagas cadastrada",

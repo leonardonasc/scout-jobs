@@ -17,6 +17,7 @@ import {
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
+  countHiddenJobs,
   getIpcErrorMessage,
   getJob,
   listJobs,
@@ -28,10 +29,16 @@ import { ManualImport } from "./ManualImport";
 import { MatchExplanation } from "./MatchExplanation";
 import {
   classificationLabel,
+  groupJobs,
+  hiddenText,
+  type JobSort,
   MIN_SCORE_OPTIONS,
   MIN_SCORE_STORAGE_KEY,
   minScoreLabel,
   readMinScore,
+  readSort,
+  SORT_OPTIONS,
+  SORT_STORAGE_KEY,
   scoreTone,
 } from "./matchModel";
 import { RefreshJobsButton } from "./RefreshJobsButton";
@@ -62,6 +69,15 @@ export function JobsPage() {
       // Sem armazenamento local o filtro vale só nesta sessão.
     }
   };
+  const [sort, setSort] = useState<JobSort>(() => readSort(storage()));
+  const changeSort = (value: JobSort) => {
+    setSort(value);
+    try {
+      storage()?.setItem(SORT_STORAGE_KEY, value);
+    } catch {
+      // Sem armazenamento local a ordem vale só nesta sessão.
+    }
+  };
   const [selectedJob, setSelectedJob] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [listenerError, setListenerError] = useState(false);
@@ -73,10 +89,19 @@ export function JobsPage() {
       workplace,
       location,
       minScore,
+      sort,
     ],
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
-      listJobs(search, pageParam, seniorities, workplace, location, minScore),
+      listJobs(
+        search,
+        pageParam,
+        seniorities,
+        workplace,
+        location,
+        minScore,
+        sort,
+      ),
     getNextPageParam: (lastPage, allPages) =>
       lastPage.length === 50 ? allPages.length * 50 : undefined,
     networkMode: "always",
@@ -106,12 +131,26 @@ export function JobsPage() {
     hasAnyJob: (anyJob.data?.length ?? 0) > 0,
   });
 
-  const groupedJobs = new Map<string, typeof jobItems>();
-  for (const job of jobItems) {
-    const date = new Date(job.firstSeenAt);
-    const localDay = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    groupedJobs.set(localDay, [...(groupedJobs.get(localDay) ?? []), job]);
-  }
+  const hidden = useQuery({
+    queryKey: [
+      "jobs",
+      "hidden",
+      search,
+      [...seniorities].sort(),
+      workplace,
+      location,
+      minScore,
+    ],
+    queryFn: () =>
+      countHiddenJobs(search, seniorities, workplace, location, minScore),
+    enabled: minScore > 0,
+    retry: 0,
+  });
+  const hiddenNotice =
+    minScore > 0 && hidden.data
+      ? hiddenText(hidden.data.hidden, hidden.data.incomplete)
+      : null;
+  const groupedJobs = groupJobs(jobItems, sort);
   const detail = useQuery({
     queryKey: ["job-detail", selectedJob],
     queryFn: () => getJob(selectedJob as string),
@@ -228,7 +267,32 @@ export function JobsPage() {
             placeholder="Cidade ou região"
           />
         </label>
+        <label>
+          <span>Ordenar por</span>
+          <select
+            value={sort}
+            onChange={(event) => changeSort(event.target.value as JobSort)}
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </fieldset>
+      {hiddenNotice && !listEmpty && (
+        <p className="jobs-hidden-notice" role="status">
+          {hiddenNotice}{" "}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => changeMinScore(0)}
+          >
+            Mostrar todas
+          </button>
+        </p>
+      )}
       {jobs.isPending && (
         <div className="jobs-state" role="status">
           Consultando banco local…
@@ -290,14 +354,16 @@ export function JobsPage() {
       )}
       {!jobs.isError && (
         <div className="jobs-list">
-          {[...groupedJobs.entries()].map(([day, dayJobs]) => (
-            <section className="jobs-day-group" key={day}>
-              <h2>
-                {new Intl.DateTimeFormat("pt-BR", { dateStyle: "full" }).format(
-                  new Date(`${day}T12:00:00`),
-                )}
-              </h2>
-              {dayJobs?.map((job) => (
+          {groupedJobs.map(({ day, jobs: dayJobs }) => (
+            <section className="jobs-day-group" key={day ?? "all"}>
+              {day && (
+                <h2>
+                  {new Intl.DateTimeFormat("pt-BR", {
+                    dateStyle: "full",
+                  }).format(new Date(`${day}T12:00:00`))}
+                </h2>
+              )}
+              {dayJobs.map((job) => (
                 <article
                   className="diagnostic-card job-card"
                   key={job.publicId}

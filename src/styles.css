@@ -2867,3 +2867,9 @@ h1 {
     grid-template-columns: 1fr;
   }
 }
+
+.jobs-hidden-notice {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}

@@ -198,10 +198,31 @@ export function listJobs(
   workplace: string,
   location: string,
   minScore: number,
+  sort: "score_desc" | "score_asc" | "recent" | "company" = "score_desc",
 ): Promise<JobListItem[]> {
   return invoke<JobListItem[]>("list_jobs", {
     query,
     offset,
+    seniorities,
+    workplace: workplace || null,
+    location,
+    minScore,
+    sort,
+  });
+}
+
+export type HiddenJobs = { hidden: number; incomplete: number };
+
+/** Vagas que só o corte de compatibilidade está escondendo. */
+export function countHiddenJobs(
+  query: string,
+  seniorities: string[],
+  workplace: string,
+  location: string,
+  minScore: number,
+): Promise<HiddenJobs> {
+  return invoke<HiddenJobs>("count_hidden_jobs", {
+    query,
     seniorities,
     workplace: workplace || null,
     location,

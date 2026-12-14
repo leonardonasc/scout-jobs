@@ -80,6 +80,7 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::list_sources,
             commands::add_job_source,
             commands::list_jobs,
+            commands::count_hidden_jobs,
             commands::get_job_match,
             commands::study_radar,
             manual_import::preview_manual_job,
