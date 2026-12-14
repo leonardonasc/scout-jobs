@@ -993,3 +993,25 @@ export function rebaseDraft<T>(current: T, sent: T, saved: T): T {
     return "id" in item ? { ...item, id: stored.id ?? null } : item;
   }) as T;
 }
+
+/** Endereço curto para o cartão de projeto ("github.com/pessoa/repo"). */
+export function shortUrl(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed === "") return "";
+  try {
+    const url = new URL(trimmed);
+    const path = url.pathname.replace(/\/+$/, "");
+    return `${url.host.replace(/^www\./, "")}${path}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+/** Primeiras stacks do cartão e quantas ficaram de fora. */
+export function cardStacks(
+  stacksText: string,
+  max = 4,
+): { shown: string[]; more: number } {
+  const all = splitComma(stacksText);
+  return { shown: all.slice(0, max), more: Math.max(0, all.length - max) };
+}

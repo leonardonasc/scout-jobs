@@ -3358,6 +3358,7 @@ h1 {
 }
 .jobs-list[data-view] .job-card {
   display: grid;
+  max-width: none;
   gap: 8px;
   padding: 12px 14px;
   transition: border-color 0.15s;
@@ -3537,6 +3538,51 @@ h1 {
   font-size: 12.5px;
 }
 
+/* Vagas: detalhes abertos no cartão */
+.job-detail-panel {
+  display: grid;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.job-full-description {
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.job-detail-panel dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+.job-detail-panel dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+.job-detail-panel dd {
+  margin: 2px 0 0;
+}
+.job-origins {
+  display: grid;
+  gap: 4px;
+}
+.job-origin {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.job-origins code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Vagas: carregando */
 .jobs-loading {
   display: grid;
@@ -3601,10 +3647,185 @@ h1 {
     flex-basis: 100%;
   }
 }
+/* Meu contexto: itens recolhíveis, cartões de projeto e diálogo */
+.profile-grid[hidden] {
+  display: none;
+}
+.profile-item[data-collapsed] {
+  padding-bottom: 0;
+}
+.profile-item[data-collapsed] .profile-item-header {
+  margin-bottom: 0;
+}
+.profile-item-toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.profile-item-toggle > svg {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.profile-item-toggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.profile-item-toggle-text {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+.profile-item-sub {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.profile-card-search-input {
+  width: 100%;
+  max-width: 320px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12.5px;
+}
+.profile-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.profile-mini-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.profile-mini-card:hover,
+.profile-mini-card:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.profile-mini-card-face {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.profile-mini-card-name {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-mini-card-kind {
+  color: var(--muted);
+  font-size: 11px;
+}
+.mini-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.mini-chip {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--soft);
+  font-size: 10.5px;
+  line-height: 18px;
+}
+.mini-card-link {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-mini-card-edit {
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.profile-mini-card-edit:hover {
+  background: var(--soft);
+}
+.profile-item-dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.25);
+}
+.profile-item-dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+.profile-item-dialog-body {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+}
+.profile-item-dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.profile-item-dialog-heading h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.profile-item-dialog .profile-item {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.profile-item-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+}
 .job-title-button:focus-visible,
 .job-card-actions .job-icon-action:focus-visible,
 .view-toggle-button:focus-visible,
-.filter-chip-remove:focus-visible {
+.filter-chip-remove:focus-visible,
+.profile-item-toggle:focus-visible,
+.profile-mini-card-edit:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

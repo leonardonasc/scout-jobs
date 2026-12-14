@@ -754,7 +754,10 @@ export function JobsPage() {
                           <div className="job-origins">
                             <strong>Origens</strong>
                             {detail.data.sources.map((origin) => (
-                              <div key={`${origin.sourceName}-${origin.url}`}>
+                              <div
+                                className="job-origin"
+                                key={`${origin.sourceName}-${origin.url}`}
+                              >
                                 <span>{origin.sourceName}</span>
                                 <code>{origin.url}</code>
                               </div>

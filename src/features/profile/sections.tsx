@@ -5,6 +5,7 @@ import {
   Compass,
   FolderGit2,
   Languages as LanguagesIcon,
+  Link2,
   Plus,
   SlidersHorizontal,
   Sparkles,
@@ -43,6 +44,7 @@ import {
   addTargetRoles,
   type CertificationForm,
   CONTRACT_OPTIONS,
+  cardStacks,
   certificationToForm,
   EDUCATION_KIND_OPTIONS,
   EDUCATION_STATUS_OPTIONS,
@@ -81,6 +83,7 @@ import {
   SALARY_PERIOD_OPTIONS,
   type SkillForm,
   sameDraft,
+  shortUrl,
   skillToForm,
   targetRolesFromDirections,
   targetRolesToDirections,
@@ -477,7 +480,19 @@ type ListSectionProps<F extends { key: string }> = SectionProps & {
   ) => ReactNode;
   footerNote?: string;
   applyPatch?: (items: F[], patch: ImportPatch) => F[];
+  /**
+   * stack: todos abertos; accordion: recolhíveis (novos abrem);
+   * cards: grade de cartões pequenos, edição num diálogo.
+   */
+  layout?: "stack" | "accordion" | "cards";
+  /** Face do cartão (layout cards). */
+  card?: (item: F) => ReactNode;
+  /** Texto pesquisável do item (layout cards). */
+  searchText?: (item: F) => string;
 };
+
+/** A partir de quantos cartões aparece a busca. */
+const CARD_SEARCH_FROM = 7;
 
 function ListSection<F extends { key: string }>({
   document,
@@ -498,6 +513,9 @@ function ListSection<F extends { key: string }>({
   footerNote,
   patch,
   applyPatch,
+  layout = "stack",
+  card,
+  searchText,
 }: ListSectionProps<F>) {
   const { draft, setDraft, dirty, reset, discard } = useDraft(() =>
     fromDocument(document),
@@ -505,6 +523,57 @@ function ListSection<F extends { key: string }>({
   useImportPatch(patch, (next) => {
     if (applyPatch) setDraft((items) => applyPatch(items, next));
   });
+  // Itens abertos (accordion) ou o item em edição (cards), pela chave.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [editing, setEditing] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const searchId = useId();
+  const setOpen = (key: string, open: boolean) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  const needle = foldKey(query);
+  const visible = (item: F) =>
+    needle === "" || !searchText || foldKey(searchText(item)).includes(needle);
+  const frame = (item: F, index: number) => (
+    <ItemFrame
+      key={item.key}
+      title={`${itemLabel} ${index + 1}`}
+      subtitle={subtitle(item)}
+      index={index}
+      count={draft.length}
+      onMove={(delta) => setDraft((items) => moveItem(items, index, delta))}
+      onRemove={() => {
+        if (editing === item.key) setEditing(null);
+        setDraft((items) => removeAt(items, index));
+      }}
+      open={layout === "accordion" ? expanded.has(item.key) : undefined}
+      onToggle={
+        layout === "accordion" ? (open) => setOpen(item.key, open) : undefined
+      }
+    >
+      {renderItem(
+        item,
+        (patch) =>
+          setDraft((items) =>
+            replaceAt(items, index, { ...items[index], ...patch }),
+          ),
+        index,
+      )}
+    </ItemFrame>
+  );
+  function addItem() {
+    const item = newItem();
+    setDraft((items) => [...items, item]);
+    if (layout === "accordion") setOpen(item.key, true);
+    if (layout === "cards") {
+      setQuery("");
+      setEditing(item.key);
+    }
+  }
   return (
     <SectionCard
       id={id}
@@ -522,37 +591,127 @@ function ListSection<F extends { key: string }>({
       }}
     >
       {draft.length === 0 && <p className="profile-empty">{emptyText}</p>}
-      {draft.map((item, index) => (
-        <ItemFrame
-          key={item.key}
-          title={`${itemLabel} ${index + 1}`}
-          subtitle={subtitle(item)}
-          index={index}
-          count={draft.length}
-          onMove={(delta) => setDraft((items) => moveItem(items, index, delta))}
-          onRemove={() => setDraft((items) => removeAt(items, index))}
-        >
-          {renderItem(
-            item,
-            (patch) =>
-              setDraft((items) =>
-                replaceAt(items, index, { ...items[index], ...patch }),
-              ),
-            index,
+      {layout === "cards" ? (
+        <>
+          {draft.length >= CARD_SEARCH_FROM && (
+            <div className="profile-card-search wide">
+              <label className="sr-only" htmlFor={searchId}>
+                Buscar em {title}
+              </label>
+              <input
+                id={searchId}
+                type="search"
+                className="profile-card-search-input"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Buscar por nome ou stack"
+                maxLength={60}
+                autoComplete="off"
+              />
+            </div>
           )}
-        </ItemFrame>
-      ))}
+          <ul className="profile-card-grid wide" aria-label={title}>
+            {draft.map((item, index) =>
+              visible(item) ? (
+                <li key={item.key} className="profile-mini-card">
+                  {card?.(item)}
+                  <button
+                    type="button"
+                    className="profile-mini-card-edit"
+                    onClick={() => setEditing(item.key)}
+                    aria-label={`Editar ${subtitle(item) || `${itemLabel} ${index + 1}`}`}
+                  >
+                    Editar
+                  </button>
+                </li>
+              ) : null,
+            )}
+          </ul>
+          {needle !== "" && !draft.some(visible) && (
+            <p className="profile-empty">Nada encontrado para “{query}”.</p>
+          )}
+          {draft.map((item, index) => (
+            <ItemDialog
+              key={item.key}
+              open={editing === item.key}
+              title={subtitle(item) || `${itemLabel} ${index + 1}`}
+              onClose={() => setEditing(null)}
+              onInvalid={() => setEditing(item.key)}
+            >
+              {frame(item, index)}
+            </ItemDialog>
+          ))}
+        </>
+      ) : (
+        draft.map(frame)
+      )}
       <div className="profile-add-row">
-        <Button
-          className="secondary-button"
-          type="button"
-          onClick={() => setDraft((items) => [...items, newItem()])}
-        >
+        <Button className="secondary-button" type="button" onClick={addItem}>
           <Plus size={14} />
           {addLabel}
         </Button>
       </div>
     </SectionCard>
+  );
+}
+
+/**
+ * Diálogo modal (nativo) de edição de um item. Fica sempre montado para a
+ * validação do formulário alcançar os campos; um campo inválido o abre.
+ */
+function ItemDialog({
+  open,
+  title,
+  onClose,
+  onInvalid,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  onInvalid: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      className="profile-item-dialog"
+      aria-labelledby={headingId}
+      onClose={onClose}
+      onInvalidCapture={open ? undefined : onInvalid}
+    >
+      <div className="profile-item-dialog-body">
+        <div className="profile-item-dialog-heading">
+          <h3 id={headingId}>{title}</h3>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Fechar"
+            title="Fechar (as alterações ficam salvas)"
+          >
+            <X size={14} />
+          </button>
+        </div>
+        {children}
+        <div className="profile-item-dialog-footer">
+          <Button className="secondary-button" type="button" onClick={onClose}>
+            Concluir
+          </Button>
+        </div>
+      </div>
+    </dialog>
   );
 }
 
@@ -704,6 +863,7 @@ export function ExperiencesSection(props: SectionProps) {
       })}
       newItem={newExperience}
       applyPatch={applyExperiencePatch}
+      layout="accordion"
       subtitle={(item) => [item.role, item.company].filter(Boolean).join(" · ")}
       footerNote="Experiências usadas como evidência de competência não podem ser removidas antes de remover a evidência."
       renderItem={(item, update) => (
@@ -770,6 +930,38 @@ export function ExperiencesSection(props: SectionProps) {
   );
 }
 
+function ProjectCardFace({ item }: { item: ProjectForm }) {
+  const stacks = cardStacks(item.stacksText);
+  const link = shortUrl(item.repoUrl || item.demoUrl);
+  const kind = PROJECT_KIND_OPTIONS.find(
+    (option) => option.value === item.kind,
+  );
+  return (
+    <div className="profile-mini-card-face">
+      <strong className="profile-mini-card-name">
+        {item.name.trim() || "Projeto sem nome"}
+      </strong>
+      {kind && <small className="profile-mini-card-kind">{kind.label}</small>}
+      {stacks.shown.length > 0 && (
+        <ul className="mini-chips" aria-label="Stacks">
+          {stacks.shown.map((stack) => (
+            <li key={stack} className="mini-chip">
+              {stack}
+            </li>
+          ))}
+          {stacks.more > 0 && <li className="mini-chip">+{stacks.more}</li>}
+        </ul>
+      )}
+      {link && (
+        <span className="mini-card-link" title={item.repoUrl || item.demoUrl}>
+          <Link2 size={11} aria-hidden="true" />
+          {link}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ProjectsSection(props: SectionProps) {
   return (
     <ListSection<ProjectForm>
@@ -789,6 +981,9 @@ export function ProjectsSection(props: SectionProps) {
       newItem={newProject}
       applyPatch={applyProjectPatch}
       subtitle={(item) => item.name}
+      layout="cards"
+      searchText={(item) => `${item.name} ${item.stacksText}`}
+      card={(item) => <ProjectCardFace item={item} />}
       renderItem={(item, update) => (
         <>
           <TextField

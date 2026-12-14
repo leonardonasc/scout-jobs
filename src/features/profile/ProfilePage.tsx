@@ -31,6 +31,7 @@ import {
   type ImportReview,
   reviewToPatch,
 } from "./importModel.ts";
+import { targetRolesFromDirections } from "./model.ts";
 import { RevisionTracker } from "./saveModel.ts";
 import {
   BasicsSection,
@@ -134,10 +135,7 @@ function useActiveSection(ready: boolean) {
 function sectionCount(document: ProfileDocument, id: string): number | null {
   switch (id) {
     case "profile-directions":
-      return document.directions.reduce(
-        (total, direction) => total + direction.roles.length,
-        0,
-      );
+      return targetRolesFromDirections(document.directions).roles.length;
     case "profile-experiences":
       return document.experiences.length;
     case "profile-projects":
