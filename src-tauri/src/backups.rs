@@ -81,6 +81,7 @@ fn origin_of(name: &str) -> Option<&'static str> {
     match origin {
         "auto" => Some("auto"),
         "manual" => Some("manual"),
+        "update" => Some("update"),
         _ => None,
     }
 }
@@ -340,6 +341,10 @@ mod tests {
         assert_eq!(
             origin_of("scout-manual-20261211-144000.scoutbackup"),
             Some("manual")
+        );
+        assert_eq!(
+            origin_of("scout-update-20261211-144000.scoutbackup"),
+            Some("update")
         );
         for other in [
             "meu-backup.scoutbackup",

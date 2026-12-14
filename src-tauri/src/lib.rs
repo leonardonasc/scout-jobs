@@ -20,21 +20,34 @@ mod resume;
 mod scheduler;
 mod storage;
 mod tray;
+mod updates;
 
 use tauri::Manager;
 
+// Nas cópias de desenvolvimento o plugin fica fora (ver `run`).
+#[cfg(debug_assertions)]
+use tauri_plugin_single_instance as _;
+
 pub fn run() -> Result<(), tauri::Error> {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Só o app instalado (release) garante uma única instância. Uma cópia de
+    // desenvolvimento aberta não pode "capturar" o app instalado: ela carrega
+    // a tela do servidor de desenvolvimento (127.0.0.1:1420) e, com ele
+    // desligado, a janela mostrava ERR_CONNECTION_REFUSED. As duas já usam
+    // pastas de dados separadas (`bootstrap::data_dir`).
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        tray::show_main_window(app);
+    }));
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![autostart::MINIMIZED_ARG]),
         ))
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_main_window(app);
-        }))
         .setup(|app| {
             let state = match tauri::async_runtime::block_on(bootstrap::initialize(app.handle())) {
                 Ok(state) => state,
@@ -54,6 +67,7 @@ pub fn run() -> Result<(), tauri::Error> {
             let _ = tauri::async_runtime::block_on(scheduler::recover_interrupted(&state.database));
             app.manage(state);
             app.manage(scheduler::Scheduler::default());
+            app.manage(updates::PendingUpdate::default());
             tray::build(app.handle())?;
             if autostart::started_minimized() {
                 if let Some(window) = app.get_webview_window("main") {
@@ -62,6 +76,7 @@ pub fn run() -> Result<(), tauri::Error> {
             }
             scheduler::start(app.handle().clone());
             applications::start_reminders(app.handle().clone());
+            updates::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -74,6 +89,10 @@ pub fn run() -> Result<(), tauri::Error> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            updates::get_update_settings,
+            updates::set_update_check_on_start,
+            updates::check_for_updates,
+            updates::install_update,
             applications::list_application_stages,
             applications::save_application_stages,
             applications::list_applications,
