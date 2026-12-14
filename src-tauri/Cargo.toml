@@ -46,6 +46,11 @@ wiremock = "0.6.5"
 # Menos informação de debug no perfil dev: o cache em target/debug chegou a
 # 60 GB. Linhas e arquivos continuam nos backtraces do próprio app; as
 # dependências não guardam debug info.
+[profile.release]
+# Binário menor para o instalador: sem símbolos de depuração e com LTO leve.
+strip = true
+lto = "thin"
+
 [profile.dev]
 debug = "line-tables-only"
 

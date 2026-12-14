@@ -19,6 +19,18 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
-    "shortDescription": "Inteligência local de carreira"
+    "shortDescription": "Inteligência local de carreira",
+    "longDescription": "Encontra vagas em fontes públicas, compara com o seu perfil e prepara currículos e candidaturas, tudo neste computador.",
+    "publisher": "Scout",
+    "copyright": "Scout",
+    "category": "Productivity",
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["PortugueseBR"],
+        "displayLanguageSelector": false
+      }
+    }
   }
 }
