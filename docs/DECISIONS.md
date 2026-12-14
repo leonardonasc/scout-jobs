@@ -260,20 +260,13 @@ Pedido do usuário (14/12/2026): "o app recebe meu currículo e já busca vagas 
   - Retenção: só depois de um backup novo ser gravado e relido, saem os válidos além dos 7 mais novos. O mais novo nunca sai. Arquivos com nome desconhecido ou corrompidos não são tocados.
   - Uma falha (sem espaço, por exemplo) fica registrada, aparece em Configurações e é tentada de novo no dia seguinte.
   - Botões "Fazer backup agora" e "Restaurar…". "Restaurar…" aceita só nomes da lista, nunca caminhos vindos da tela, e reaproveita a conferência e o snapshot de segurança da importação.
-- **Backup com senha** (opcional, só no arquivo exportado):
-  - Formato `SCOUTENC` v1, com bibliotecas auditadas (`argon2` =0.5.3, `chacha20poly1305` =0.10.1, RustCrypto, MIT/Apache-2.0):
-    - Argon2id com 64 MiB e 3 passagens, sal de 16 bytes.
-    - ChaCha20-Poly1305 em STREAM (`StreamBE32`), blocos de 64 KiB, nonce aleatório.
-    - O cabeçalho inteiro é dado associado.
-  - Senha com no mínimo 8 caracteres. Nunca é gravada, registrada nem recuperável.
-  - A cópia em claro existe só em `temp/` durante a operação e é apagada no fim; sobras são limpas ao abrir.
-  - Os backups automáticos da pasta não são cifrados: ficam sob a proteção da conta do Windows.
+- **Backup com senha: cancelado pelo usuário (14/12/2026).** Chegou a ser feito no PR #13 (Argon2id + ChaCha20-Poly1305), mas foi retirado junto com o PIN, a pedido do usuário: "cancela a ideia de pin/senha". As dependências `argon2` e `chacha20poly1305` saíram. Um arquivo com o cabeçalho `SCOUTENC` é recusado com a mensagem "exportado com senha, opção que foi retirada; exporte de novo sem senha". O arquivo exportado (`.scoutbackup`) continua sem criptografia e contém dados pessoais.
 - **Modo de recuperação** (`recovery.rs`):
   - Entra no modo quando o banco existente não abre, falha no `PRAGMA quick_check` ou a migration falha. O app abre sem coletores e sem lembretes, mostra o motivo e lista os backups da pasta e os snapshots `pre-migration-*`/`pre-restore-*`.
   - Restaurar: a cópia é conferida (integridade, ledger de migrations, chaves estrangeiras) e migrada. O banco atual, com WAL e SHM, é movido para `recovery/broken-<n>/`, nunca apagado. A cópia entra no lugar e o app reinicia. Se a troca falhar, o original volta.
   - Nunca se cria um banco vazio por cima de um banco danificado.
 - **Cota cheia:** com uso ≥ cota (5 GB), o agendador não coleta nem faz backup automático, e "Atualizar vagas" explica o motivo. Nada é apagado para abrir espaço.
 - **Pendentes na Fase 9:**
-  - **PIN opcional** (SYS-05/D11): não implementado. Conflito: em 12/12/2026 o usuário cancelou o "sistema de login". Precisa de confirmação antes de implementar.
-  - **Updater:** exige chave de assinatura fora do repositório e um canal de releases (GitHub Releases). Precisa de decisão e configuração do dono.
+  - **PIN opcional** (SYS-05/D11): cancelado pelo usuário em 14/12/2026 (respondeu "Deixar de fora" e depois "cancela a ideia de pin/senha"). O app não tem PIN nem login; os dados ficam protegidos pela conta do Windows.
+  - **Updater:** passa para a Fase 10 como pendência a decidir com o usuário. Exige chave de assinatura fora do repositório e um canal de releases.
   - **Credenciais no Credential Manager:** sem API key externa hoje, nada a guardar.
