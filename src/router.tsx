@@ -7,6 +7,7 @@ import {
 import { ActivityPage } from "./features/activity/ActivityPage";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
 import { JobsPage } from "./features/jobs/JobsPage";
+import { FindJobsPage } from "./features/onboarding/FindJobsPage";
 import {
   PLANNED,
   PlaceholderPage,
@@ -84,6 +85,11 @@ const sourcesRoute = createRoute({
   path: "/sources",
   component: SourcesPage,
 });
+const findJobsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sources/find",
+  component: FindJobsPage,
+});
 const activityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/activity",
@@ -111,6 +117,7 @@ const routeTree = rootRoute.addChildren([
   profileRoute,
   radarRoute,
   sourcesRoute,
+  findJobsRoute,
   activityRoute,
   settingsRoute,
   diagnosticsRoute,

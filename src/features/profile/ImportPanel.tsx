@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { CheckCircle2, FileUp, GitBranch, Import, X } from "lucide-react";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -232,7 +233,8 @@ export function ImportPanel({
               ? "1 item aplicado aos rascunhos."
               : `${status.count} itens aplicados aos rascunhos.`}{" "}
             Confira as seções marcadas como “Não salvo” e clique em “Salvar
-            tudo” na barra inferior para gravar.
+            tudo” na barra inferior para gravar. Depois,{" "}
+            <Link to="/sources/find">encontre vagas para o seu perfil</Link>.
           </p>
         )}
 

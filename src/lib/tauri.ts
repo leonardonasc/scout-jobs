@@ -408,3 +408,34 @@ export type StorageUsage = {
 export function getStorageUsage(): Promise<StorageUsage> {
   return invoke<StorageUsage>("get_storage_usage");
 }
+
+export type CatalogEntry = {
+  key: string;
+  name: string;
+  kind: "api" | "company";
+  url: string;
+  description: string;
+  terms: string | null;
+  intervalSeconds: number;
+  registered: boolean;
+  active: boolean;
+};
+
+export type SourceCatalog = {
+  version: number;
+  checkedAt: string;
+  roles: string[];
+  searchTerms: string[];
+  skills: string[];
+  entries: CatalogEntry[];
+};
+
+export function getSourceCatalog(): Promise<SourceCatalog> {
+  return invoke<SourceCatalog>("get_source_catalog");
+}
+
+export function activateCatalogSources(
+  keys: string[],
+): Promise<{ activated: number; created: number }> {
+  return invoke("activate_catalog_sources", { keys });
+}
