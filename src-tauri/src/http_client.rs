@@ -53,6 +53,20 @@ impl SafeHttpClient {
         if !is_allowlisted_host(host) {
             return Err(HttpClientError::EndpointDenied);
         }
+        Self::pinned(host).await
+    }
+
+    /// Página de vaga indicada pela pessoa (importação manual, uma requisição).
+    /// Fora da allowlist de coleta, mas com as mesmas travas: HTTPS, IP
+    /// público fixado, sem proxy e sem redirecionamento.
+    pub async fn for_user_page(host: &str) -> Result<Self, HttpClientError> {
+        if host.is_empty() || host.parse::<IpAddr>().is_ok() || !host.contains('.') {
+            return Err(HttpClientError::EndpointDenied);
+        }
+        Self::pinned(host).await
+    }
+
+    async fn pinned(host: &str) -> Result<Self, HttpClientError> {
         let addresses = tokio::net::lookup_host((host, 443))
             .await
             .map_err(|_| HttpClientError::UnsafeDns)?
@@ -87,10 +101,34 @@ impl SafeHttpClient {
         if !is_allowlisted_url(url, &self.host) {
             return Err(HttpClientError::EndpointDenied);
         }
+        self.fetch(url, "application/json", MAX_RESPONSE_BYTES)
+            .await
+    }
+
+    /// HTML de uma página no host deste cliente (limite de 3 MB).
+    pub async fn get_page(&self, url: &Url) -> Result<HttpResponse, HttpClientError> {
+        if url.scheme() != "https"
+            || url.host_str() != Some(self.host.as_str())
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some_and(|port| port != 443)
+        {
+            return Err(HttpClientError::EndpointDenied);
+        }
+        self.fetch(url, "text/html,application/xhtml+xml", 3 * 1024 * 1024)
+            .await
+    }
+
+    async fn fetch(
+        &self,
+        url: &Url,
+        accept: &str,
+        limit: usize,
+    ) -> Result<HttpResponse, HttpClientError> {
         let response = self
             .client
             .get(url.clone())
-            .header(reqwest::header::ACCEPT, "application/json")
+            .header(reqwest::header::ACCEPT, accept)
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
             .send()
             .await
@@ -119,7 +157,7 @@ impl SafeHttpClient {
         }
         if response
             .content_length()
-            .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
+            .is_some_and(|length| length > limit as u64)
         {
             return Err(HttpClientError::ResponseTooLarge);
         }
@@ -131,12 +169,17 @@ impl SafeHttpClient {
             .await
             .map_err(|_| HttpClientError::RequestFailed)?
         {
-            if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            if bytes.len().saturating_add(chunk.len()) > limit {
                 return Err(HttpClientError::ResponseTooLarge);
             }
             bytes.extend_from_slice(&chunk);
         }
-        let body = String::from_utf8(bytes).map_err(|_| HttpClientError::UnsupportedEncoding)?;
+        let body = if accept.starts_with("text/html") {
+            // Páginas podem vir com bytes inválidos: o texto útil está no JSON-LD.
+            String::from_utf8_lossy(&bytes).into_owned()
+        } else {
+            String::from_utf8(bytes).map_err(|_| HttpClientError::UnsupportedEncoding)?
+        };
         Ok(HttpResponse {
             status,
             retry_after,

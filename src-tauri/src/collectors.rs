@@ -228,7 +228,7 @@ fn role_matches(title: &str, role: &str) -> bool {
         .all(|role_token| title_tokens.contains(role_token))
 }
 
-fn infer_seniority(title: &str) -> Option<String> {
+pub(crate) fn infer_seniority(title: &str) -> Option<String> {
     let tokens = title
         .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -1014,7 +1014,7 @@ pub(crate) fn is_safe_job_url(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-fn html_to_plain_text(html: &str) -> String {
+pub(crate) fn html_to_plain_text(html: &str) -> String {
     let encoded_markup = html.contains("&lt;") || html.contains("&#60;") || html.contains("&#x3c;");
     let decoded = if encoded_markup {
         decode_common_entities(html)

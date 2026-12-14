@@ -268,7 +268,7 @@ pub async fn list_jobs(
         .collect::<String>()
         .to_lowercase();
     let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(group_concat(DISTINCT s.name), ''), COALESCE(group_concat(DISTINCT e.original_url), ''), m.score, m.coverage, m.classification, COALESCE(m.incomplete, 1), m.eligibility, json_extract(m.result_json, '$.bestDirection') FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_matches m ON m.job_id = j.id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id WHERE (",
+        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(NULLIF(group_concat(DISTINCT s.name), ''), CASE WHEN mj.job_id IS NOT NULL THEN 'Importada manualmente' END, ''), COALESCE(NULLIF(group_concat(DISTINCT e.original_url), ''), mj.url, ''), m.score, m.coverage, m.classification, COALESCE(m.incomplete, 1), m.eligibility, json_extract(m.result_json, '$.bestDirection') FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_matches m ON m.job_id = j.id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id LEFT JOIN manual_job_entries mj ON mj.job_id = j.id WHERE (",
     );
     if query.chars().count() >= 3 {
         // Índice de trigramas: sem varrer descrições, ignora acentos.
