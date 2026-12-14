@@ -163,6 +163,44 @@ export function getIpcErrorMessage(error: unknown): string {
   return "O processo Rust ainda não está conectado.";
 }
 
+export type UpdateInfo = {
+  version: string;
+  currentVersion: string;
+  notes: string | null;
+  date: string | null;
+};
+
+export type UpdateSettings = {
+  checkOnStart: boolean;
+  lastCheckMs: number | null;
+  currentVersion: string;
+  available: UpdateInfo | null;
+};
+
+export type UpdateProgress = {
+  stage: "backup" | "download" | "install";
+  downloaded: number;
+  total: number | null;
+};
+
+export function getUpdateSettings(): Promise<UpdateSettings> {
+  return invoke<UpdateSettings>("get_update_settings");
+}
+
+export function setUpdateCheckOnStart(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_update_check_on_start", { enabled });
+}
+
+/** Consulta o GitHub Releases do Scout; null quando já está na última. */
+export function checkForUpdates(): Promise<UpdateInfo | null> {
+  return invoke<UpdateInfo | null>("check_for_updates");
+}
+
+/** Backup, download conferido pela assinatura e instalação (fecha o app). */
+export function installUpdate(): Promise<void> {
+  return invoke<void>("install_update");
+}
+
 export function getHealth(): Promise<HealthResponse> {
   return invoke<HealthResponse>("health");
 }
@@ -338,7 +376,7 @@ export function confirmDataImport(token: string) {
 
 export type BackupFile = {
   name: string;
-  origin: "auto" | "manual";
+  origin: "auto" | "manual" | "update";
   createdAt: number;
   bytes: number;
 };
