@@ -392,3 +392,13 @@ Pedido da pessoa testando o app instalado.
 - **Mensagens:**
   - Backup mais novo informa a versão dos dados do arquivo e a do app.
   - Migration alterada informa qual etapa difere.
+
+## Cargos-alvo, tela de Vagas e projetos compactos (14/12/2026)
+
+Pedido do usuário: "Direcionamentos e cargos-alvo tá muito confuso", tela de Vagas melhor e projetos ocupando menos espaço.
+
+- **Cargos-alvo em lista única.** A tela de direcionamentos (nome, prioridade, cargos, competências em foco e objetivo) virou um quadro como o de Competências: Enter ou Adicionar, vários por vírgula, sem repetir, chips removíveis e sugestões (título do perfil, cargos das experiências e alguns comuns). Os dados antigos são juntados pela migration 0016, sem perder cargos (DATABASE.md). Objetivo e competências em foco ficam guardados, mas fora da tela. A busca de vagas continua lendo os cargos do direcionamento. Importar currículo ou GitHub não cria cargos sozinho: os cargos das experiências aceitas aparecem como sugestão.
+- **Matching v4.** O critério Cargo guarda o cargo-alvo que mais combina (`bestRole`). A nota "por direcionamento" saiu da tela (MATCHING.md).
+- **Vagas.** Uma barra só para pesquisa, ordenação e lista/grade, com os filtros compactos (Somente Brasil, senioridade, modalidade, mínimo de %, local) e os filtros ativos como chips removíveis. Cartão compacto com a nota em destaque, selos, fonte e data, e ações em ícones (abrir, currículo, candidatura). A visualização escolhida fica no armazenamento local. Favoritar e ocultar vagas não existem no backend e não foram criados aqui.
+- **Projetos e experiências.** Projetos viram cartões pequenos (nome, tipo, até 4 stacks, link curto, que não é clicável porque links externos só abrem pelo backend). Editar abre um diálogo modal nativo, e há busca a partir de 7 projetos. Experiências ficam recolhíveis (as novas abrem). Os campos continuam montados para a validação do formulário: um campo inválido abre o item ou o diálogo. O autosave global não mudou.
+
