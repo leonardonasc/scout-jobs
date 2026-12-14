@@ -380,6 +380,36 @@ export function inspectLocalBackup(name: string) {
   return invoke<ImportSummary>("inspect_local_backup", { name });
 }
 
+export type RecoveryOption = {
+  kind: "backup" | "snapshot";
+  name: string;
+  createdAt: number;
+  bytes: number;
+};
+
+export type RecoveryStatus = {
+  active: boolean;
+  reason: string | null;
+  options: RecoveryOption[];
+};
+
+/** Fora do app Tauri (ou com o banco normal), `active` é falso. */
+export async function getRecoveryStatus(): Promise<RecoveryStatus> {
+  try {
+    return await invoke<RecoveryStatus>("get_recovery_status");
+  } catch {
+    return { active: false, reason: null, options: [] };
+  }
+}
+
+export function restoreInRecovery(name: string) {
+  return invoke<void>("restore_in_recovery", { name });
+}
+
+export function openDataFolder() {
+  return invoke<void>("open_data_folder");
+}
+
 export function cancelDataImport(token: string) {
   return invoke<void>("cancel_data_import", { token });
 }
@@ -433,6 +463,7 @@ export type SchedulerStatus = {
   cycleTotal: number;
   /** Vagas novas na última rodada concluída. */
   lastCycleNew: number;
+  quotaFull: boolean;
 };
 
 export function getSchedulerStatus(): Promise<SchedulerStatus> {

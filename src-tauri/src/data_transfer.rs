@@ -134,21 +134,21 @@ impl From<TransferError> for TransferIpcError {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Manifest {
+pub(crate) struct Manifest {
     format: String,
     format_version: u32,
     app_version: String,
     schema_version: i64,
-    created_at: i64,
-    database: ManifestDatabase,
+    pub(crate) created_at: i64,
+    pub(crate) database: ManifestDatabase,
     counts: DataCounts,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ManifestDatabase {
+pub(crate) struct ManifestDatabase {
     entry: String,
-    bytes: u64,
+    pub(crate) bytes: u64,
     sha256: String,
 }
 
@@ -587,7 +587,7 @@ pub(crate) fn backup_created_at(source: &Path) -> Result<i64, TransferError> {
 }
 
 /// Lê e valida o manifesto (formato, versão do formato e tamanho declarado).
-fn read_manifest(source: &Path) -> Result<Manifest, TransferError> {
+pub(crate) fn read_manifest(source: &Path) -> Result<Manifest, TransferError> {
     let mut archive = open_archive(source)?;
 
     let manifest: Manifest = {
@@ -615,7 +615,7 @@ fn read_manifest(source: &Path) -> Result<Manifest, TransferError> {
 }
 
 /// Extrai o banco com limite real de bytes e confere o SHA-256 do manifesto.
-fn extract_database(
+pub(crate) fn extract_database(
     source: &Path,
     staging: &Path,
     expected: &ManifestDatabase,
@@ -648,7 +648,7 @@ fn extract_database(
 
 /// Verifica integridade e histórico de migrations do snapshot e o atualiza
 /// para o schema atual. Retorna `true` quando precisou migrar.
-async fn prepare_snapshot(staging: &Path) -> Result<bool, TransferError> {
+pub(crate) async fn prepare_snapshot(staging: &Path) -> Result<bool, TransferError> {
     let snapshot = open_snapshot(staging, false).await?;
     let outcome = async {
         let integrity: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
@@ -1023,7 +1023,7 @@ fn discard_pending(state: &AppState, token: Option<&str>) {
     }
 }
 
-fn remove_database_files(path: &Path) {
+pub(crate) fn remove_database_files(path: &Path) {
     let _ = std::fs::remove_file(path);
     for suffix in ["-wal", "-shm", "-journal"] {
         let mut sidecar = path.as_os_str().to_owned();
@@ -1070,7 +1070,7 @@ fn now_millis() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
-fn unique_stamp() -> u128 {
+pub(crate) fn unique_stamp() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

@@ -44,7 +44,11 @@ export function RefreshJobsButton() {
   });
   const view = refreshView(status.data, requestedAt);
   useEffect(() => {
-    if (view.kind === "done" || view.kind === "offline") {
+    if (
+      view.kind === "done" ||
+      view.kind === "offline" ||
+      view.kind === "quota"
+    ) {
       void queryClient.invalidateQueries({ queryKey: ["jobs"] });
     }
   }, [view.kind, queryClient]);
@@ -71,6 +75,11 @@ export function RefreshJobsButton() {
       </Button>
       <span className="refresh-jobs-status" role="status">
         {view.kind === "done" && view.label}
+        {view.kind === "quota" && (
+          <>
+            <AlertCircle size={13} /> {view.label}
+          </>
+        )}
         {view.kind === "offline" && (
           <>
             <WifiOff size={13} /> {view.label}
