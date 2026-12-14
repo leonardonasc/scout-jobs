@@ -170,7 +170,15 @@ fn missing_information_reduces_coverage_without_penalty() {
     assert!(result
         .incomplete_reasons
         .iter()
-        .any(|reason| reason.contains("senioridade ou modalidade")));
+        .any(|reason| reason.contains("senioridade")));
+    assert!(result
+        .missing_in_job
+        .contains(&"A vaga não informa a senioridade".to_string()));
+    assert!(result
+        .missing_in_job
+        .iter()
+        .any(|reason| reason.contains("remota, híbrida ou presencial")));
+    assert_eq!(result.evaluated_criteria, 1);
 }
 
 #[test]
@@ -187,7 +195,11 @@ fn empty_profile_gives_null_score_and_explains_why() {
     assert!(result
         .incomplete_reasons
         .iter()
-        .any(|reason| reason.contains("perfil sem competências")));
+        .any(|reason| reason.contains("não tem competências")));
+    assert!(result
+        .missing_in_profile
+        .contains(&"Seu perfil não tem competências cadastradas".to_string()));
+    assert!(result.evaluated_criteria < result.total_criteria);
 }
 
 #[test]

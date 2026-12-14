@@ -63,6 +63,8 @@ Implementado na migration `0004_profile.sql` (Fase 3). Diferenças em relação 
 - Migration `0013_brazil_scope.sql` (14/12/2026): `jobs.brazil_scope` (`br`, `outside` ou `unknown`), com índice. É preenchida pelo app (backfill ao abrir e a cada gravação) para o filtro "Somente Brasil". Nenhuma vaga é apagada; ver DECISIONS.
 
 - Migration `0014_gupy_sources.sql` (14/12/2026): aceita `gupy` em `job_sources.adapter`, para as páginas públicas de empresas na Gupy (ver DECISIONS).
+- Migration `0015_experience_description.sql` (14/12/2026): "Conquistas" saiu da tela de experiências. Cada conquista guardada vira uma linha `• ...` no fim de `experiences.description` (ou a descrição inteira, se estava vazia) e `achievements_json` fica `[]`. A coluna continua existindo para backups antigos; ao salvar, o backend faz a mesma junção.
+- Formação (`educations.start_date`/`end_date`) e certificações (`issued_at`/`expires_at`) aceitam `AAAA-00` quando só o ano é conhecido (o CHECK de tamanho 7 já permitia). Experiências continuam exigindo `AAAA-MM`.
 
 ## Integridade e lifecycle
 FK ON DELETE RESTRICT para dados históricos/protegidos; CASCADE apenas para dependentes descartáveis inequívocos. Soft/archive para vagas e candidaturas. Exclusão explícita de dados pessoais com aviso de referências e snapshots. Índices de filtros em jobs(status,first_seen_at), jobs(seniority,workplace), source_entries(job_id), jobs(company_id), matches(job_id), applications(stage_id,archived_at), reminders(state,due_at). Paginação por cursor (first_seen_at,id) ou offset inicialmente com limite. Estatísticas por query, sem duplicar descrições.

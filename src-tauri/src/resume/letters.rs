@@ -50,11 +50,26 @@ fn relevant_facts(
         .filter(|item| shareable(&item.visibility))
         .enumerate()
     {
-        for achievement in item
+        // Conquistas antigas e linhas da descrição (onde elas ficam agora).
+        let lines: Vec<String> = item
             .achievements
             .iter()
-            .filter(|text| !text.trim().is_empty())
-        {
+            .map(|text| text.trim().to_owned())
+            .chain(
+                item.description
+                    .as_deref()
+                    .unwrap_or_default()
+                    .lines()
+                    .map(|line| {
+                        line.trim()
+                            .trim_start_matches(['-', '•', '*'])
+                            .trim()
+                            .to_owned()
+                    }),
+            )
+            .filter(|text| text.chars().count() >= 12)
+            .collect();
+        for achievement in &lines {
             let folded = fold(achievement);
             let hits = terms
                 .iter()

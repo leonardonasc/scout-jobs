@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   classificationLabel,
+  coverageText,
   DEFAULT_MIN_SCORE,
   groupJobs,
   hiddenText,
+  incompleteReasons,
   minScoreLabel,
   outsideBrazilText,
   readMinScore,
@@ -72,4 +74,41 @@ test("outsideBrazilText explains the Brazil-only filter", () => {
   expect(outsideBrazilText(0)).toBeNull();
   expect(outsideBrazilText(1)).toContain("1 vaga oculta");
   expect(outsideBrazilText(36)).toContain("36 vagas ocultas");
+});
+
+describe("análise incompleta", () => {
+  test("cobertura com contagem de critérios", () => {
+    expect(coverageText(40, 3, 7)).toBe(
+      "Cobertura 40%: 3 de 7 critérios avaliados",
+    );
+    expect(coverageText(10, 1, 1)).toBe(
+      "Cobertura 10%: 1 de 1 critério avaliado",
+    );
+    expect(coverageText(40, null, null)).toBe("Cobertura 40%");
+    expect(coverageText(null, null, null)).toBe(
+      "Compatibilidade ainda não calculada",
+    );
+  });
+
+  test("motivos separados entre vaga e perfil", () => {
+    expect(
+      incompleteReasons(
+        ["A vaga não tem descrição"],
+        ["Você não informou cargos-alvo"],
+      ),
+    ).toEqual({
+      job: ["A vaga não tem descrição"],
+      profile: ["Você não informou cargos-alvo"],
+    });
+  });
+
+  test("resultado antigo usa a lista única", () => {
+    expect(
+      incompleteReasons(undefined, undefined, ["poucos critérios"]),
+    ).toEqual({
+      job: ["poucos critérios"],
+      profile: [],
+    });
+    expect(incompleteReasons([], [])).toEqual({ job: [], profile: [] });
+  });
 });

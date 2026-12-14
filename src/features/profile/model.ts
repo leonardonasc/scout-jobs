@@ -108,6 +108,108 @@ export function joinComma(values: string[]): string {
   return values.join(", ");
 }
 
+// ---------------------------------------------------------------------------
+// Stacks detectadas na descrição
+// ---------------------------------------------------------------------------
+
+/** Chave para comparar stacks: "Node.js", "nodejs" e "Node" contam como uma. */
+export function stackKey(value: string): string {
+  const compact = value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9+#]/g, "");
+  return compact.length > 4 && compact.endsWith("js")
+    ? compact.slice(0, -2)
+    : compact;
+}
+
+/** Detectadas que ainda não estão nas stacks. */
+export function missingStacks(
+  stacksText: string,
+  detected: string[],
+): string[] {
+  const known = new Set(splitComma(stacksText).map(stackKey));
+  return detected.filter((name) => !known.has(stackKey(name)));
+}
+
+/**
+ * Ao editar a descrição, entram só as tecnologias que passaram a aparecer
+ * nela (`detected` menos `previous`) e ainda não estão nas stacks; uma stack
+ * removida pela pessoa só volta se ela escrever a tecnologia de novo.
+ */
+export function addDetectedStacks(
+  stacksText: string,
+  detected: string[],
+  previous: string[],
+): { stacksText: string; added: string[] } {
+  const before = new Set(previous.map(stackKey));
+  const added = missingStacks(
+    stacksText,
+    detected.filter((name) => !before.has(stackKey(name))),
+  );
+  if (added.length === 0) return { stacksText, added };
+  return {
+    stacksText: joinComma([...splitComma(stacksText), ...added]),
+    added,
+  };
+}
+
+/** Conquistas antigas viram linhas da descrição ("• ..."). */
+export function mergeAchievements(
+  description: string,
+  achievements: string[],
+): string {
+  const bullets = achievements
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => `• ${item}`);
+  if (bullets.length === 0) return description;
+  const text = description.trimEnd();
+  return text ? `${text}\n${bullets.join("\n")}` : bullets.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Datas de formação e certificação: AAAA-MM ou só o ano (AAAA-00)
+// ---------------------------------------------------------------------------
+
+export const MONTH_NAMES = [
+  "janeiro",
+  "fevereiro",
+  "março",
+  "abril",
+  "maio",
+  "junho",
+  "julho",
+  "agosto",
+  "setembro",
+  "outubro",
+  "novembro",
+  "dezembro",
+] as const;
+
+/** "2023-12" → "dezembro de 2023"; "2023-00" → "2023"; inválido → "". */
+export function monthYearLabel(value: string | null): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(value ?? "");
+  if (!match) return "";
+  const month = Number(match[2]);
+  const name = MONTH_NAMES[month - 1];
+  return name ? `${name} de ${match[1]}` : match[1];
+}
+
+/** Separa "AAAA-MM" em ano e mês ("" quando só o ano ou vazio). */
+export function splitMonthYear(value: string): { year: string; month: string } {
+  const match = /^(\d{4})-(\d{2})$/.exec(value);
+  if (!match) return { year: "", month: "" };
+  return { year: match[1], month: match[2] === "00" ? "" : match[2] };
+}
+
+/** Junta ano e mês; sem mês fica "AAAA-00"; sem ano, vazio. */
+export function joinMonthYear(year: string, month: string): string {
+  if (!/^\d{4}$/.test(year)) return "";
+  return `${year}-${/^(0[1-9]|1[0-2])$/.test(month) ? month : "00"}`;
+}
+
 export function splitLines(value: string): string[] {
   return value
     .split(/\r?\n/)
@@ -315,8 +417,11 @@ export type ExperienceForm = Keyed & {
   endDate: string;
   isCurrent: boolean;
   description: string;
-  achievementsText: string;
   stacksText: string;
+  /** Tecnologias achadas na descrição na última leitura (null: ainda não lida). */
+  detectedStacks: string[] | null;
+  /** Adicionadas sozinhas nesta edição, para avisar a pessoa. */
+  autoStacks: string[];
   visibility: Visibility;
 };
 
@@ -331,9 +436,14 @@ export function experienceToForm(value: Experience): ExperienceForm {
     startDate: value.startDate,
     endDate: nullToEmpty(value.endDate),
     isCurrent: value.isCurrent,
-    description: nullToEmpty(value.description),
-    achievementsText: joinLines(value.achievements),
+    // "Conquistas" saiu da tela: o que vier nela aparece na descrição.
+    description: mergeAchievements(
+      nullToEmpty(value.description),
+      value.achievements,
+    ),
     stacksText: joinComma(value.stacks),
+    detectedStacks: null,
+    autoStacks: [],
     visibility: value.visibility,
   };
 }
@@ -349,7 +459,7 @@ export function formToExperience(form: ExperienceForm): Experience {
     endDate: form.isCurrent ? null : emptyToNull(form.endDate),
     isCurrent: form.isCurrent,
     description: emptyToNull(form.description),
-    achievements: splitLines(form.achievementsText),
+    achievements: [],
     stacks: splitComma(form.stacksText),
     visibility: form.visibility,
   };
@@ -662,13 +772,13 @@ export function newEvidence(): EvidenceForm {
 }
 
 /** Compara formulários ignorando chaves de renderização. */
+/** Campos só de tela: não contam como alteração a salvar. */
+const UI_ONLY_FIELDS = new Set(["key", "detectedStacks", "autoStacks"]);
+
 export function sameDraft(left: unknown, right: unknown): boolean {
-  return (
-    JSON.stringify(left, (name, value) =>
-      name === "key" ? undefined : value,
-    ) ===
-    JSON.stringify(right, (name, value) => (name === "key" ? undefined : value))
-  );
+  const skip = (name: string, value: unknown) =>
+    UI_ONLY_FIELDS.has(name) ? undefined : value;
+  return JSON.stringify(left, skip) === JSON.stringify(right, skip);
 }
 
 // ---------------------------------------------------------------------------

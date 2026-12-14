@@ -268,3 +268,8 @@ export async function parseResumeImport(file: File): Promise<ImportProposal> {
 export function fetchGithubImport(login: string): Promise<ImportProposal> {
   return invoke<ImportProposal>("fetch_github_import", { login });
 }
+
+/** Tecnologias do dicionário do matching citadas num texto (só leitura). */
+export function detectStacks(text: string): Promise<string[]> {
+  return invoke<string[]>("detect_stacks", { text });
+}

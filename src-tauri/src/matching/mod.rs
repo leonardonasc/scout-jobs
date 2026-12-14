@@ -20,7 +20,7 @@ use extract::{Tier, LANGUAGE_LEVELS};
 use text::{contains_term, fold, role_tokens};
 
 /// Muda quando a regra de pontuação muda: invalida o cache.
-pub const ALGORITHM_VERSION: u32 = 2;
+pub const ALGORITHM_VERSION: u32 = 3;
 /// Abaixo desta cobertura o resultado é marcado "análise incompleta".
 pub const MIN_COVERAGE: u8 = 50;
 
@@ -122,6 +122,13 @@ pub struct MatchResult {
     /// Score nulo ou cobertura abaixo de `MIN_COVERAGE`.
     pub incomplete: bool,
     pub incomplete_reasons: Vec<String>,
+    /// Motivos da análise incompleta que vêm da vaga.
+    pub missing_in_job: Vec<String>,
+    /// Motivos que vêm do perfil (a pessoa pode completar em Meu contexto).
+    pub missing_in_profile: Vec<String>,
+    /// Critérios com peso que puderam ser avaliados, e o total deles.
+    pub evaluated_criteria: u8,
+    pub total_criteria: u8,
     pub criteria: Vec<CriterionResult>,
     pub requirements: Vec<RequirementResult>,
     /// Nota da vaga para cada direcionamento de carreira (cargos-alvo próprios).
@@ -423,7 +430,7 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
             "A vaga não cita tecnologias reconhecidas.".to_string(),
         )
     } else if facts.skills.is_empty() {
-        gaps.push("perfil sem competências".to_string());
+        gaps.push("Seu perfil não tem competências cadastradas".to_string());
         (None, "Seu perfil ainda não tem competências.".to_string())
     } else {
         let mut sum = 0;
@@ -479,7 +486,7 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
                 "A vaga não informa tempo mínimo de experiência.".to_string(),
             ),
             (Some(_), None) => {
-                gaps.push("perfil sem experiências".to_string());
+                gaps.push("Seu perfil não tem experiências cadastradas".to_string());
                 (
                     None,
                     "Seu perfil ainda não tem experiências profissionais.".to_string(),
@@ -526,7 +533,7 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
     let (seniority_score, seniority_detail) = match job_seniority {
         None => (None, "A vaga não informa senioridade.".to_string()),
         Some(_) if facts.seniorities.is_empty() => {
-            gaps.push("senioridade desejada não informada".to_string());
+            gaps.push("Você não informou a senioridade desejada".to_string());
             (
                 None,
                 "Defina as senioridades desejadas nas preferências.".to_string(),
@@ -564,7 +571,7 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
 
     // Cargo: título da vaga contra cargos-alvo dos direcionamentos.
     let (role_score, role_detail) = if facts.roles.is_empty() {
-        gaps.push("cargos-alvo não informados".to_string());
+        gaps.push("Você não informou cargos-alvo".to_string());
         (
             None,
             "Cadastre direcionamentos com cargos-alvo.".to_string(),
@@ -620,7 +627,7 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
     let (education_score, education_detail) = if !requirements.degree_required {
         (None, "A vaga não exige formação específica.".to_string())
     } else if !facts.has_educations {
-        gaps.push("perfil sem formação".to_string());
+        gaps.push("Seu perfil não tem formação cadastrada".to_string());
         (
             None,
             "Exige ensino superior; cadastre sua formação.".to_string(),
@@ -665,7 +672,7 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
     let (language_score, language_detail) = if requirements.languages.is_empty() {
         (None, "A vaga não cita idiomas.".to_string())
     } else if facts.languages.is_empty() {
-        gaps.push("perfil sem idiomas".to_string());
+        gaps.push("Seu perfil não tem idiomas cadastrados".to_string());
         (None, "A vaga cita idiomas; cadastre os seus.".to_string())
     } else {
         let mut sum = 0;
@@ -725,21 +732,38 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
         rounded(evaluated_weight * 100, all_weight)
     };
 
-    let mut incomplete_reasons = Vec::new();
-    if score.is_none() || coverage < MIN_COVERAGE {
+    let incomplete = score.is_none() || coverage < MIN_COVERAGE;
+    let mut missing_in_job = Vec::new();
+    let mut missing_in_profile = Vec::new();
+    if incomplete {
         if description.trim().is_empty() {
-            incomplete_reasons.push("a vaga não tem descrição".to_string());
+            missing_in_job.push("A vaga não tem descrição".to_string());
         } else if requirements.skills.is_empty() && requirements.min_years.is_none() {
-            incomplete_reasons.push("a vaga traz poucos requisitos reconhecíveis".to_string());
+            missing_in_job
+                .push("A descrição não lista requisitos nem tecnologias reconhecíveis".to_string());
         }
-        if job.seniority.is_none() || job.workplace.is_none() {
-            incomplete_reasons.push("a vaga não informa senioridade ou modalidade".to_string());
+        if job.seniority.is_none() {
+            missing_in_job.push("A vaga não informa a senioridade".to_string());
         }
-        incomplete_reasons.extend(gaps.iter().map(|gap| format!("{gap} no seu perfil")));
-        if incomplete_reasons.is_empty() {
-            incomplete_reasons.push("poucos critérios avaliáveis".to_string());
+        if job.workplace.is_none() {
+            missing_in_job
+                .push("A vaga não informa se é remota, híbrida ou presencial".to_string());
+        }
+        missing_in_profile.extend(gaps.iter().cloned());
+        if missing_in_job.is_empty() && missing_in_profile.is_empty() {
+            missing_in_job.push("Poucos critérios puderam ser avaliados".to_string());
         }
     }
+    let incomplete_reasons: Vec<String> = missing_in_job
+        .iter()
+        .chain(missing_in_profile.iter())
+        .cloned()
+        .collect();
+    let weighted: Vec<&CriterionResult> = criteria.iter().filter(|item| item.weight > 0).collect();
+    let total_criteria = u8::try_from(weighted.len()).unwrap_or(u8::MAX);
+    let evaluated_criteria =
+        u8::try_from(weighted.iter().filter(|item| item.score.is_some()).count())
+            .unwrap_or(u8::MAX);
 
     let (eligibility, eligibility_reasons) = eligibility(facts, job, score);
 
@@ -749,8 +773,12 @@ fn evaluate_base(facts: &ProfileFacts, job: &JobInput, weights: &Weights) -> Mat
         classification: score.map(classification),
         eligibility,
         eligibility_reasons,
-        incomplete: score.is_none() || coverage < MIN_COVERAGE,
+        incomplete,
         incomplete_reasons,
+        missing_in_job,
+        missing_in_profile,
+        evaluated_criteria,
+        total_criteria,
         criteria,
         requirements: results,
         directions: Vec::new(),
@@ -769,7 +797,7 @@ fn location_criterion(
         return (None, "A vaga não informa a modalidade.".into());
     };
     if facts.workplaces.is_empty() {
-        gaps.push("modalidade desejada não informada".to_string());
+        gaps.push("Você não informou a modalidade desejada".to_string());
         return (
             None,
             "Defina as modalidades desejadas nas preferências.".into(),

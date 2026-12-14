@@ -36,6 +36,8 @@ pub const MAX_EVIDENCE_PER_SKILL: usize = 10;
 const SHORT: usize = 120;
 const MEDIUM: usize = 300;
 const LONG: usize = 4_000;
+/// A descrição da experiência também recebe as antigas "Conquistas".
+const EXPERIENCE_DESCRIPTION: usize = 10_000;
 const FREE_CONTEXT: usize = 20_000;
 
 /// Erro de validação com caminho do campo (ex.: `experiences[1].endDate`).
@@ -285,6 +287,25 @@ fn required_line(value: String, max: usize, field: &str, label: &str) -> Result<
 }
 
 /// Texto multilinha: preserva quebras, remove espaços nas pontas.
+/// Junta as antigas conquistas ao fim da descrição, uma por linha com "• ".
+pub(crate) fn merge_achievements(
+    description: Option<String>,
+    achievements: &[String],
+) -> Option<String> {
+    if achievements.is_empty() {
+        return description;
+    }
+    let bullets = achievements
+        .iter()
+        .map(|line| format!("• {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(match description.filter(|text| !text.trim().is_empty()) {
+        Some(text) => format!("{}\n{bullets}", text.trim_end()),
+        None => bullets,
+    })
+}
+
 fn paragraph(value: Option<String>, max: usize, field: &str) -> Result<Option<String>> {
     let Some(value) = value else { return Ok(None) };
     let value = value.replace("\r\n", "\n").replace('\r', "\n");
@@ -375,6 +396,16 @@ pub fn normalize_key(value: &str) -> String {
 
 /// Data de carreira no formato `YYYY-MM`.
 fn month(value: Option<String>, field: &str) -> Result<Option<String>> {
+    month_with(value, field, false)
+}
+
+/// Formação e certificações: `YYYY-MM` ou só o ano, gravado como `YYYY-00`
+/// (o currículo pode trazer só "2023"; o mês nunca é inventado).
+fn month_or_year(value: Option<String>, field: &str) -> Result<Option<String>> {
+    month_with(value, field, true)
+}
+
+fn month_with(value: Option<String>, field: &str, year_only: bool) -> Result<Option<String>> {
     let Some(value) = value.map(|value| value.trim().to_owned()) else {
         return Ok(None);
     };
@@ -393,7 +424,8 @@ fn month(value: Option<String>, field: &str) -> Result<Option<String>> {
     }
     let year: u32 = value[..4].parse().unwrap_or(0);
     let month: u32 = value[5..].parse().unwrap_or(0);
-    if !(1900..=2100).contains(&year) || !(1..=12).contains(&month) {
+    let month_ok = (1..=12).contains(&month) || (year_only && month == 0);
+    if !(1900..=2100).contains(&year) || !month_ok {
         return fail(field, "Informe um mês e ano válidos.");
     }
     Ok(Some(value))
@@ -408,7 +440,14 @@ fn required_month(value: String, field: &str, label: &str) -> Result<String> {
 
 fn date_order(start: Option<&String>, end: Option<&String>, field: &str) -> Result<()> {
     if let (Some(start), Some(end)) = (start, end) {
-        // `YYYY-MM` validado ordena lexicograficamente.
+        // `YYYY-MM` validado ordena lexicograficamente; com só o ano
+        // (`YYYY-00`) de um dos lados, compara apenas os anos.
+        let year_only = start.ends_with("-00") || end.ends_with("-00");
+        let (start, end) = if year_only {
+            (&start[..4], &end[..4])
+        } else {
+            (start.as_str(), end.as_str())
+        };
         if end < start {
             return fail(field, "A data final não pode ser anterior à inicial.");
         }
@@ -752,6 +791,17 @@ fn validate_experience(item: Experience, field: &str) -> Result<Experience> {
         end_date.as_ref(),
         &format!("{field}.endDate"),
     )?;
+    let achievements = text_list(
+        item.achievements,
+        20,
+        MEDIUM,
+        &format!("{field}.achievements"),
+    )?;
+    let description = paragraph(
+        merge_achievements(item.description, &achievements),
+        EXPERIENCE_DESCRIPTION,
+        &format!("{field}.description"),
+    )?;
     Ok(Experience {
         id: item.id,
         company: required_line(
@@ -770,13 +820,10 @@ fn validate_experience(item: Experience, field: &str) -> Result<Experience> {
         start_date,
         end_date,
         is_current: item.is_current,
-        description: paragraph(item.description, LONG, &format!("{field}.description"))?,
-        achievements: text_list(
-            item.achievements,
-            20,
-            MEDIUM,
-            &format!("{field}.achievements"),
-        )?,
+        description,
+        // "Conquistas" saiu da tela: vêm para a descrição, uma por linha
+        // (ex.: backup ou JSON antigo). A coluna antiga continua existindo.
+        achievements: Vec::new(),
         stacks: text_list(item.stacks, 40, 60, &format!("{field}.stacks"))?,
         visibility: visibility(item.visibility, &format!("{field}.visibility"))?,
     })
@@ -818,8 +865,8 @@ fn validate_project(item: Project, field: &str) -> Result<Project> {
 
 fn validate_education(item: Education, field: &str) -> Result<Education> {
     ensure_positive_id(item.id, &format!("{field}.id"))?;
-    let start_date = month(item.start_date, &format!("{field}.startDate"))?;
-    let end_date = month(item.end_date, &format!("{field}.endDate"))?;
+    let start_date = month_or_year(item.start_date, &format!("{field}.startDate"))?;
+    let end_date = month_or_year(item.end_date, &format!("{field}.endDate"))?;
     date_order(
         start_date.as_ref(),
         end_date.as_ref(),
@@ -851,8 +898,8 @@ fn validate_education(item: Education, field: &str) -> Result<Education> {
 
 fn validate_certification(item: Certification, field: &str) -> Result<Certification> {
     ensure_positive_id(item.id, &format!("{field}.id"))?;
-    let issued_at = month(item.issued_at, &format!("{field}.issuedAt"))?;
-    let expires_at = month(item.expires_at, &format!("{field}.expiresAt"))?;
+    let issued_at = month_or_year(item.issued_at, &format!("{field}.issuedAt"))?;
+    let expires_at = month_or_year(item.expires_at, &format!("{field}.expiresAt"))?;
     date_order(
         issued_at.as_ref(),
         expires_at.as_ref(),

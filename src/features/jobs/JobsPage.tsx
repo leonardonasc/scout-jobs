@@ -27,12 +27,14 @@ import {
   setBrazilOnly,
 } from "@/lib/tauri";
 import { EMPTY_TEXT, emptyReason } from "./emptyState";
+import { IncompleteBadge } from "./IncompleteHint";
 import { ManualImport } from "./ManualImport";
 import { MatchExplanation } from "./MatchExplanation";
 import {
   classificationLabel,
   groupJobs,
   hiddenText,
+  incompleteReasons,
   type JobSort,
   MIN_SCORE_OPTIONS,
   MIN_SCORE_STORAGE_KEY,
@@ -433,9 +435,15 @@ export function JobsPage() {
                           : `${job.matchScore}% · ${classificationLabel(job.matchClassification)}`}
                       </span>
                       {job.matchIncomplete && (
-                        <span className="match-badge" data-tone="incomplete">
-                          Análise incompleta
-                        </span>
+                        <IncompleteBadge
+                          reasons={incompleteReasons(
+                            job.matchMissingInJob,
+                            job.matchMissingInProfile,
+                          )}
+                          coverage={job.matchCoverage}
+                          evaluated={job.matchEvaluatedCriteria}
+                          total={job.matchTotalCriteria}
+                        />
                       )}
                       {job.matchEligibility === "ineligible" && (
                         <span className="match-badge" data-tone="low">

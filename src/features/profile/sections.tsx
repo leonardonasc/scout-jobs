@@ -62,6 +62,7 @@ import {
   LANGUAGE_LEVEL_OPTIONS,
   type LanguageForm,
   languageToForm,
+  monthYearLabel,
   moveItem,
   newCertification,
   newDirection,
@@ -86,6 +87,10 @@ import {
   toggleValue,
   WORKPLACE_OPTIONS,
 } from "./model.ts";
+import {
+  ExperienceDescriptionAndStacks,
+  MonthYearField,
+} from "./stackFields.tsx";
 
 type SectionProps = {
   document: ProfileDocument;
@@ -694,26 +699,7 @@ export function ExperiencesSection(props: SectionProps) {
             value={item.visibility}
             onChange={(visibility) => update({ visibility })}
           />
-          <TextAreaField
-            label="Descrição"
-            value={item.description}
-            onChange={(description) => update({ description })}
-          />
-          <TextAreaField
-            label="Conquistas (uma por linha)"
-            value={item.achievementsText}
-            onChange={(achievementsText) => update({ achievementsText })}
-            maxLength={6200}
-            rows={3}
-          />
-          <TextField
-            label="Stacks usadas (vírgula)"
-            value={item.stacksText}
-            onChange={(stacksText) => update({ stacksText })}
-            maxLength={2500}
-            wide
-            placeholder="React, TypeScript, Rust, PostgreSQL"
-          />
+          <ExperienceDescriptionAndStacks item={item} update={update} />
         </>
       )}
     />
@@ -829,7 +815,9 @@ export function EducationSection(props: SectionProps) {
       newItem={newEducation}
       applyPatch={applyEducationPatch}
       subtitle={(item) =>
-        [item.course, item.institution].filter(Boolean).join(" · ")
+        [item.course, item.institution, monthYearLabel(item.endDate)]
+          .filter(Boolean)
+          .join(" · ")
       }
       renderItem={(item, update) => (
         <>
@@ -857,15 +845,13 @@ export function EducationSection(props: SectionProps) {
             onChange={(course) => update({ course })}
             required
           />
-          <TextField
+          <MonthYearField
             label="Início"
-            type="month"
             value={item.startDate}
             onChange={(startDate) => update({ startDate })}
           />
-          <TextField
-            label="Fim (ou previsão)"
-            type="month"
+          <MonthYearField
+            label="Conclusão (ou previsão)"
             value={item.endDate}
             onChange={(endDate) => update({ endDate })}
           />
@@ -902,7 +888,9 @@ export function CertificationsSection(props: SectionProps) {
       })}
       newItem={newCertification}
       applyPatch={applyCertificationPatch}
-      subtitle={(item) => item.title}
+      subtitle={(item) =>
+        [item.title, monthYearLabel(item.issuedAt)].filter(Boolean).join(" · ")
+      }
       renderItem={(item, update) => (
         <>
           <TextField
@@ -916,9 +904,8 @@ export function CertificationsSection(props: SectionProps) {
             value={item.issuer}
             onChange={(issuer) => update({ issuer })}
           />
-          <TextField
+          <MonthYearField
             label="Emissão"
-            type="month"
             value={item.issuedAt}
             onChange={(issuedAt) => update({ issuedAt })}
           />

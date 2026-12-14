@@ -41,10 +41,16 @@ pub enum TransferError {
     Corrupted,
     #[error("Este backup foi criado por uma versão mais nova do Scout. Atualize o aplicativo antes de importar.")]
     NewerVersion,
+    #[error("Este backup foi criado por uma versão mais nova do Scout (dados na versão {backup}; este aplicativo vai até a {app}). Atualize o Scout antes de importar. Nada foi alterado.")]
+    NewerSchema { backup: i64, app: i64 },
     #[error(
         "O histórico de versões do backup não é compatível com este aplicativo. Nada foi alterado."
     )]
     IncompatibleSchema,
+    #[error(
+        "O backup tem a etapa {version} do banco diferente da deste aplicativo (dados na versão {backup}; este aplicativo vai até a {app}). Nada foi alterado."
+    )]
+    ChangedMigration { version: i64, backup: i64, app: i64 },
     #[error("O backup é maior que o limite de dados gerenciados.")]
     TooLarge,
     #[error("Não há espaço suficiente para importar com segurança: {0}")]
@@ -104,7 +110,10 @@ impl From<TransferError> for TransferIpcError {
             TransferError::NotABackup => ("not_a_backup", false),
             TransferError::Corrupted => ("backup_corrupted", false),
             TransferError::NewerVersion => ("backup_newer_version", false),
-            TransferError::IncompatibleSchema => ("backup_incompatible", false),
+            TransferError::IncompatibleSchema | TransferError::ChangedMigration { .. } => {
+                ("backup_incompatible", false)
+            }
+            TransferError::NewerSchema { .. } => ("backup_newer_version", false),
             TransferError::TooLarge => ("backup_too_large", false),
             TransferError::InsufficientSpace(_) => ("insufficient_space", true),
             TransferError::Busy => ("busy", true),
@@ -563,15 +572,42 @@ pub(crate) async fn prepare_snapshot(staging: &Path) -> Result<bool, TransferErr
             .filter(|migration| !migration.migration_type.is_down_migration())
             .map(|migration| (migration.version, migration.checksum.as_ref()))
             .collect();
+        let app_version = known.keys().next_back().copied().unwrap_or(0);
+        let backup_version = applied.iter().map(|row| row.0).max().unwrap_or(0);
+        if backup_version > app_version {
+            return Err(TransferError::NewerSchema {
+                backup: backup_version,
+                app: app_version,
+            });
+        }
         for (version, checksum, success) in &applied {
-            match known.get(version) {
-                None => return Err(TransferError::NewerVersion),
-                Some(expected) if *expected != checksum.as_slice() || !success => {
-                    return Err(TransferError::IncompatibleSchema)
+            match bootstrap::same_migration(*version, checksum) {
+                // Versão que este app não conhece (buraco na numeração).
+                None => {
+                    return Err(TransferError::NewerSchema {
+                        backup: backup_version,
+                        app: app_version,
+                    })
                 }
-                Some(_) => {}
+                Some(false) => {
+                    return Err(TransferError::ChangedMigration {
+                        version: *version,
+                        backup: backup_version,
+                        app: app_version,
+                    })
+                }
+                Some(true) if !success => {
+                    return Err(TransferError::ChangedMigration {
+                        version: *version,
+                        backup: backup_version,
+                        app: app_version,
+                    })
+                }
+                Some(true) => {}
             }
         }
+        // Mesmo SQL com outro fim de linha: alinha o histórico da cópia.
+        bootstrap::align_line_ending_checksums(&snapshot).await?;
         let applied_versions: BTreeSet<i64> = applied.iter().map(|row| row.0).collect();
         let migrated = known.keys().any(|version| !applied_versions.contains(version));
         if migrated {
