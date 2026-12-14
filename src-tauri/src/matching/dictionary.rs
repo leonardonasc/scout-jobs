@@ -362,6 +362,42 @@ pub fn skills_in(folded: &str) -> Vec<&'static Entry> {
     found.into_iter().map(|(_, entry)| entry).collect()
 }
 
+/// Tecnologias citadas num texto livre (descrição de experiência), com o nome
+/// do dicionário, na ordem em que aparecem. "Next" sozinho só vale como
+/// Next.js quando o texto também cita React, TypeScript, JavaScript ou Node.
+pub fn stacks_in_text(text: &str) -> Vec<String> {
+    let folded = fold(text);
+    let mut names: Vec<String> = skills_in(&folded)
+        .iter()
+        .map(|entry| entry.name.to_owned())
+        .collect();
+    let web = ["React", "TypeScript", "JavaScript", "Node.js"];
+    if !names.iter().any(|name| name == "Next.js")
+        && names.iter().any(|name| web.contains(&name.as_str()))
+    {
+        if let Some(next_at) = find_term(&folded, "next") {
+            let before = names
+                .iter()
+                .filter(|name| {
+                    ENTRIES
+                        .iter()
+                        .find(|entry| entry.name == name.as_str())
+                        .and_then(|entry| {
+                            entry
+                                .aliases
+                                .iter()
+                                .filter_map(|alias| find_term(&folded, alias))
+                                .min()
+                        })
+                        .is_some_and(|at| at < next_at)
+                })
+                .count();
+            names.insert(before, "Next.js".to_owned());
+        }
+    }
+    names
+}
+
 /// Forma canônica de uma competência do perfil: o nome do dicionário quando
 /// algum alias bate exatamente; senão o texto normalizado.
 pub fn canonical(name: &str) -> String {
@@ -376,6 +412,21 @@ pub fn canonical(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stacks_from_free_text() {
+        assert_eq!(
+            stacks_in_text("Next, React, TypeScript"),
+            vec!["Next.js", "React", "TypeScript"]
+        );
+        assert_eq!(
+            stacks_in_text("Criei APIs em Node com PostgreSQL e Docker."),
+            vec!["Node.js", "PostgreSQL", "Docker"]
+        );
+        // "next" em prosa, sem tecnologia web por perto, não vira Next.js.
+        assert!(stacks_in_text("Planejei os next steps do time.").is_empty());
+        assert!(stacks_in_text("").is_empty());
+    }
 
     fn names(text: &str) -> Vec<&'static str> {
         skills_in(&fold(text))

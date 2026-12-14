@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  addDetectedStacks,
   describeField,
   evidenceToForm,
   experienceToForm,
@@ -10,6 +11,10 @@ import {
   formToExperience,
   formToPreferences,
   formToSkill,
+  joinMonthYear,
+  mergeAchievements,
+  missingStacks,
+  monthYearLabel,
   moveItem,
   newEducation,
   newSkill,
@@ -20,6 +25,8 @@ import {
   sameDraft,
   splitComma,
   splitLines,
+  splitMonthYear,
+  stackKey,
 } from "./model.ts";
 
 describe("profile text helpers", () => {
@@ -91,12 +98,13 @@ describe("form conversion", () => {
       }),
       isCurrent: true,
       stacksText: "React, Rust",
-      achievementsText: "Primeira\nSegunda",
+      description: "• Primeira\n• Segunda",
     };
     const experience = formToExperience(form);
     expect(experience.endDate).toBeNull();
     expect(experience.stacks).toEqual(["React", "Rust"]);
-    expect(experience.achievements).toEqual(["Primeira", "Segunda"]);
+    expect(experience.achievements).toEqual([]);
+    expect(experience.description).toBe("• Primeira\n• Segunda");
     expect(experience.visibility).toBe("no_ai");
   });
 
@@ -186,5 +194,106 @@ describe("rebaseDraft", () => {
     expect(rebaseDraft(current, { name: "Pessoa" }, { name: "Pessoa" })).toBe(
       current,
     );
+  });
+});
+
+describe("stacks detectadas na descrição", () => {
+  test("variações contam como a mesma stack", () => {
+    expect(stackKey("Node.js")).toBe(stackKey("node"));
+    expect(stackKey("Next.js")).toBe(stackKey("nextjs"));
+    expect(stackKey("JS")).not.toBe(stackKey(""));
+  });
+
+  test("Next, React, TypeScript entram sem repetir as da pessoa", () => {
+    const result = addDetectedStacks(
+      "react, Figma",
+      ["Next.js", "React", "TypeScript"],
+      [],
+    );
+    expect(result.stacksText).toBe("react, Figma, Next.js, TypeScript");
+    expect(result.added).toEqual(["Next.js", "TypeScript"]);
+  });
+
+  test("stack removida só volta se a tecnologia for escrita de novo", () => {
+    // A pessoa tirou TypeScript; a descrição continua citando as mesmas.
+    const same = addDetectedStacks(
+      "React",
+      ["React", "TypeScript"],
+      ["React", "TypeScript"],
+    );
+    expect(same.added).toEqual([]);
+    expect(same.stacksText).toBe("React");
+    const more = addDetectedStacks(
+      "React",
+      ["React", "TypeScript", "Docker"],
+      ["React", "TypeScript"],
+    );
+    expect(more.stacksText).toBe("React, Docker");
+  });
+
+  test("detectadas que faltam nas stacks", () => {
+    expect(missingStacks("Node", ["Node.js", "Rust"])).toEqual(["Rust"]);
+  });
+
+  test("conquistas antigas viram linhas da descrição", () => {
+    expect(mergeAchievements("", ["Entrega", " "])).toBe("• Entrega");
+    expect(mergeAchievements("Texto\n", ["A", "B"])).toBe("Texto\n• A\n• B");
+    expect(mergeAchievements("Texto", [])).toBe("Texto");
+  });
+
+  test("leitura das stacks detectadas não marca a seção como alterada", () => {
+    const base = experienceToForm({
+      id: 5,
+      company: "E",
+      role: "Dev",
+      employmentType: null,
+      location: null,
+      startDate: "2022-01",
+      endDate: null,
+      isCurrent: true,
+      description: "React",
+      achievements: [],
+      stacks: [],
+      visibility: "visible",
+    });
+    expect(sameDraft(base, { ...base, detectedStacks: ["React"] })).toBe(true);
+    expect(sameDraft(base, { ...base, stacksText: "React" })).toBe(false);
+  });
+
+  test("experiência antiga com conquistas aparece com descrição", () => {
+    const form = experienceToForm({
+      id: 3,
+      company: "Empresa",
+      role: "Dev",
+      employmentType: null,
+      location: null,
+      startDate: "2022-01",
+      endDate: null,
+      isCurrent: true,
+      description: null,
+      achievements: ["Entrega"],
+      stacks: [],
+      visibility: "visible",
+    });
+    expect(form.description).toBe("• Entrega");
+    expect(formToExperience(form).achievements).toEqual([]);
+  });
+});
+
+describe("datas de cursos: mês e ano ou só o ano", () => {
+  test("rótulo por extenso", () => {
+    expect(monthYearLabel("2023-12")).toBe("dezembro de 2023");
+    expect(monthYearLabel("2023-00")).toBe("2023");
+    expect(monthYearLabel("")).toBe("");
+    expect(monthYearLabel(null)).toBe("");
+  });
+
+  test("separa e junta sem inventar o mês", () => {
+    expect(splitMonthYear("2023-12")).toEqual({ year: "2023", month: "12" });
+    expect(splitMonthYear("2023-00")).toEqual({ year: "2023", month: "" });
+    expect(joinMonthYear("2023", "")).toBe("2023-00");
+    expect(joinMonthYear("2023", "03")).toBe("2023-03");
+    expect(joinMonthYear("", "03")).toBe("");
+    expect(joinMonthYear("23", "03")).toBe("");
   });
 });

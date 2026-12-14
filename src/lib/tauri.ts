@@ -50,6 +50,11 @@ export type JobListItem = {
   matchIncomplete: boolean;
   matchEligibility: "eligible" | "ineligible" | "unknown" | null;
   matchBestDirection: string | null;
+  /** Motivos da análise incompleta (vazios em resultados antigos). */
+  matchMissingInJob: string[];
+  matchMissingInProfile: string[];
+  matchEvaluatedCriteria: number | null;
+  matchTotalCriteria: number | null;
 };
 
 export type MatchCriterion = {
@@ -77,6 +82,10 @@ export type MatchDetail = {
   eligibilityReasons: string[];
   incomplete: boolean;
   incompleteReasons: string[];
+  missingInJob?: string[];
+  missingInProfile?: string[];
+  evaluatedCriteria?: number;
+  totalCriteria?: number;
   criteria: MatchCriterion[];
   requirements: MatchRequirement[];
   directions: { name: string; score: number | null; focusHits: string[] }[];

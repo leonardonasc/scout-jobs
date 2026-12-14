@@ -362,3 +362,24 @@ Em todos, a importação manual continua: colar o texto da vaga, ou o link, que 
   - a pessoa pode pausar cada fonte na tela Fontes.
 - **Importação manual:** um link `gupy.io` colado na importação manual continua guardado só como link.
 - **Migration** `0014_gupy_sources.sql`: amplia o CHECK de `job_sources.adapter` com `gupy`, pelo mesmo procedimento da 0011.
+
+## Ajustes no perfil e na lista de vagas (14/12/2026)
+
+Pedido da pessoa testando o app instalado.
+
+- **Experiência: "Conquistas" virou "Descrição".**
+  - A tela tem só a descrição (texto livre, várias linhas, até 10 mil caracteres).
+  - Conquistas antigas entram no fim da descrição, uma por linha com "• ", sem perda (migration 0015 para o banco; o backend repete a junção ao salvar, para backups e JSON antigos).
+  - Currículo, cartas e matching passam a usar a descrição. A importação de currículo põe os itens com marcador na descrição.
+- **Stacks detectadas na descrição.**
+  - Usa o dicionário do matching (comando `detect_stacks`, só leitura), com as variações dele ("Node" → Node.js). "Next" sozinho vira Next.js só quando o texto também cita React, TypeScript, JavaScript ou Node.
+  - Ao digitar, entram só as tecnologias que passaram a aparecer na descrição e ainda não estão nas stacks; nada é apagado nem repetido. Uma stack removida pela pessoa só volta se ela escrever a tecnologia de novo.
+  - Ao abrir uma experiência já salva, nada muda sozinho: as detectadas que faltam aparecem como sugestão ("A descrição cita X. Adicionar às stacks").
+  - A importação de currículo já traz as stacks detectadas. As stacks viraram chips (Enter adiciona, × remove); as detectadas têm borda tracejada e um aviso discreto.
+- **Datas de cursos e certificações: mês e ano, ou só o ano.**
+  - Tela com mês opcional ("Só o ano") e ano; a lista mostra "dezembro de 2023" ou "2023".
+  - Só o ano é gravado como `AAAA-00`; o mês nunca é inventado. Antes, um ano sozinho virava janeiro (início) ou dezembro (fim) com aviso de estimativa; em formação isso deixou de acontecer.
+  - A importação lê 12/2023, dez/2023, Dec 2023, "dezembro de 2023", 2023 e "concluído em 2023".
+- **"Análise incompleta" explica o motivo** ao passar o mouse ou focar, separando vaga e perfil, com a cobertura e o link para Meu contexto (detalhes em MATCHING.md).
+- **GitHub: projetos sem descrição.** A importação traz nome, link, linguagens e tópicos (como stacks); a descrição do repositório não é lida. Projetos já salvos não mudam.
+

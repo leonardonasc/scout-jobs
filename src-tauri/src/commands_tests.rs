@@ -192,3 +192,38 @@ async fn brazil_only_hides_jobs_from_abroad_and_counts_them() {
         4
     );
 }
+
+#[tokio::test]
+async fn the_list_brings_why_the_analysis_is_incomplete() {
+    let pool = pool().await;
+    fixtures(&pool).await;
+    sqlx::query("UPDATE job_matches SET result_json = ? WHERE job_id = 3")
+        .bind(
+            r#"{"missingInJob":["A vaga não informa a senioridade"],"missingInProfile":["Você não informou cargos-alvo"],"evaluatedCriteria":3,"totalCriteria":7}"#,
+        )
+        .execute(&pool)
+        .await
+        .expect("result");
+    let all = JobFilters::default();
+    let jobs = query_jobs(&pool, &all, JobSort::Recent, 0).await.unwrap();
+    let gama = jobs.iter().find(|job| job.public_id == "j3").expect("j3");
+    assert!(gama.match_incomplete);
+    assert_eq!(
+        gama.match_missing_in_job,
+        ["A vaga não informa a senioridade"]
+    );
+    assert_eq!(
+        gama.match_missing_in_profile,
+        ["Você não informou cargos-alvo"]
+    );
+    assert_eq!(
+        (gama.match_evaluated_criteria, gama.match_total_criteria),
+        (Some(3), Some(7))
+    );
+    // Resultado antigo (sem os campos) e vaga sem cálculo: listas vazias.
+    let epsilon = jobs.iter().find(|job| job.public_id == "j5").expect("j5");
+    assert!(epsilon.match_missing_in_job.is_empty());
+    assert_eq!(epsilon.match_total_criteria, None);
+    let zeta = jobs.iter().find(|job| job.public_id == "j6").expect("j6");
+    assert!(zeta.match_missing_in_profile.is_empty());
+}

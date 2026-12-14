@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { getIpcErrorMessage, getJobMatch } from "@/lib/tauri";
+import { IncompleteDetails } from "./IncompleteHint";
 import {
   classificationLabel,
+  coverageText,
+  incompleteReasons,
   STATUS_LABELS,
   scoreTone,
   TIER_LABELS,
@@ -44,10 +47,25 @@ export function MatchExplanation({ publicId }: { publicId: string }) {
         </p>
       )}
       {result.incomplete && (
-        <p className="match-warning" role="note">
-          Análise incompleta: {result.incompleteReasons.join("; ")}. Com
-          compatibilidade mínima, ela só aparece se a nota atingir o corte.
-        </p>
+        <div className="match-warning incomplete-panel" role="note">
+          <strong>Análise incompleta</strong>
+          <IncompleteDetails
+            reasons={incompleteReasons(
+              result.missingInJob,
+              result.missingInProfile,
+              result.incompleteReasons,
+            )}
+            coverage={coverageText(
+              result.coverage,
+              result.evaluatedCriteria,
+              result.totalCriteria,
+            )}
+          />
+          <p className="incomplete-note">
+            Com compatibilidade mínima, ela só aparece se a nota atingir o
+            corte.
+          </p>
+        </div>
       )}
       {result.directions.length > 1 && (
         <div className="match-requirements">

@@ -50,7 +50,6 @@ struct GithubOwner {
 #[derive(Deserialize)]
 struct GithubRepo {
     name: String,
-    description: Option<String>,
     html_url: String,
     homepage: Option<String>,
     language: Option<String>,
@@ -58,8 +57,6 @@ struct GithubRepo {
     topics: Vec<String>,
     #[serde(default)]
     fork: bool,
-    #[serde(default)]
-    archived: bool,
     created_at: Option<String>,
     owner: GithubOwner,
 }
@@ -213,18 +210,13 @@ pub async fn fetch_github_proposal(
                     stacks.push(topic.chars().take(60).collect());
                 }
             }
-            let mut description = clip(repo.description, 3_900);
-            if repo.archived {
-                description = Some(match description {
-                    Some(text) => format!("{text}\n(Repositório arquivado)"),
-                    None => "(Repositório arquivado)".into(),
-                });
-            }
+            // A descrição do repositório não é importada (pedido do usuário,
+            // 14/12/2026): o campo fica vazio para a pessoa escrever.
             Project {
                 id: None,
                 name: repo.name.chars().take(120).collect(),
                 kind: "personal".into(),
-                description,
+                description: None,
                 features: Vec::new(),
                 repo_url: http_url(Some(repo.html_url)),
                 demo_url: http_url(repo.homepage),
@@ -371,10 +363,8 @@ mod tests {
         assert_eq!(scout.demo_url, None);
         let old = &proposal.projects[1];
         assert_eq!(old.stacks, vec!["JavaScript"]);
-        assert!(old
-            .description
-            .as_deref()
-            .is_some_and(|d| d.contains("arquivado")));
+        // A descrição do GitHub não entra, nem em repositório arquivado.
+        assert!(proposal.projects.iter().all(|p| p.description.is_none()));
         assert!(proposal.warnings.iter().any(|w| w.contains("fork")));
         assert!(proposal.warnings.iter().any(|w| w.contains("linguagens")));
     }

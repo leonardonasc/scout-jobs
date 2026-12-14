@@ -286,6 +286,14 @@ struct DateRange {
     current: bool,
     estimated: bool,
     rest: String,
+    /// Só o ano foi escrito no início / no fim (o mês acima é estimado).
+    start_year_only: bool,
+    end_year_only: bool,
+}
+
+/// Formação guarda só o ano (`YYYY-00`) quando o mês não foi escrito.
+fn year_only(value: &str) -> String {
+    format!("{}-00", &value[..4])
 }
 
 fn tokenize(line: &str) -> Vec<String> {
@@ -399,6 +407,8 @@ fn find_range(line: &str) -> Option<DateRange> {
         current,
         estimated,
         rest,
+        start_year_only: matches!(first.2, DateValue::Year(_)),
+        end_year_only: matches!(second.2, DateValue::Year(_)),
     })
 }
 
@@ -407,20 +417,39 @@ fn single_month(line: &str) -> Option<String> {
     for (index, token) in cleaned.iter().enumerate() {
         if let Some((month, year_part)) = token.split_once('/') {
             if let (Some(month), Some(year)) = (
-                month.parse::<u32>().ok().filter(|m| (1..=12).contains(m)),
+                month
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|m| (1..=12).contains(m))
+                    .or_else(|| month_number(month)),
                 year(year_part),
             ) {
                 return Some(format!("{year:04}-{month:02}"));
             }
         }
-        if let (Some(month), Some(year)) = (
-            month_number(token),
-            cleaned.get(index + 1).and_then(|t| year(t)),
-        ) {
-            return Some(format!("{year:04}-{month:02}"));
+        if let Some(month) = month_number(token) {
+            let mut next = index + 1;
+            if cleaned.get(next).is_some_and(|t| t == "de" || t == "of") {
+                next += 1;
+            }
+            if let Some(year) = cleaned.get(next).and_then(|t| year(t)) {
+                return Some(format!("{year:04}-{month:02}"));
+            }
         }
     }
     None
+}
+
+/// Data única de curso ou certificação: mês e ano quando o texto traz os
+/// dois; senão só o ano (`YYYY-00`). Nunca inventa o mês.
+fn single_date(line: &str) -> Option<String> {
+    single_month(line).or_else(|| {
+        tokenize(line)
+            .iter()
+            .map(|t| clean_token(t))
+            .find_map(|token| year(&token))
+            .map(|year| format!("{year:04}-00"))
+    })
 }
 
 /// "Cargo | Empresa", "Cargo na Empresa", "Curso - Instituição".
@@ -1008,14 +1037,13 @@ fn split_course_institution(value: &str) -> (String, String) {
     }
 }
 
-fn parse_educations(lines: &[String], default_kind: &str, estimated: &mut bool) -> Vec<Education> {
+fn parse_educations(lines: &[String], default_kind: &str) -> Vec<Education> {
     let mut items = Vec::new();
     let mut consumed_title: Option<usize> = None;
     for (index, line) in lines.iter().enumerate() {
         let (bulleted, text) = strip_bullet(line);
         let folded = fold(text);
         if let Some(range) = find_range(text) {
-            *estimated |= range.estimated;
             let title = if range.rest.is_empty() {
                 if index > 0 && consumed_title != Some(index - 1) {
                     items.pop();
@@ -1033,8 +1061,18 @@ fn parse_educations(lines: &[String], default_kind: &str, estimated: &mut bool) 
                 institution: truncate(&institution, 120),
                 course: truncate(&course, 120),
                 status: education_status(&format!("{title_folded} {folded}"), range.current),
-                start_date: Some(range.start),
-                end_date: range.end,
+                start_date: Some(if range.start_year_only {
+                    year_only(&range.start)
+                } else {
+                    range.start
+                }),
+                end_date: range.end.map(|end| {
+                    if range.end_year_only {
+                        year_only(&end)
+                    } else {
+                        end
+                    }
+                }),
                 visibility: "visible".into(),
                 ..Education::default()
             });
@@ -1046,7 +1084,7 @@ fn parse_educations(lines: &[String], default_kind: &str, estimated: &mut bool) 
                 institution: truncate(&institution, 120),
                 course: truncate(&course, 120),
                 status: education_status(&folded, false),
-                end_date: single_month(text),
+                end_date: single_date(text),
                 visibility: "visible".into(),
                 ..Education::default()
             });
@@ -1220,7 +1258,7 @@ fn parse_certifications(lines: &[String]) -> Vec<Certification> {
         .filter(|text| !text.is_empty())
         .take(MAX_ITEMS)
         .map(|text| {
-            let issued_at = single_month(text);
+            let issued_at = single_date(text);
             let (title, issuer) = split_pair(text);
             Certification {
                 title: truncate(&title, 120),
@@ -1231,6 +1269,28 @@ fn parse_certifications(lines: &[String]) -> Vec<Certification> {
             }
         })
         .collect()
+}
+
+/// A tela não tem mais "Conquistas": os itens viram linhas da descrição, e
+/// as tecnologias citadas nela entram nas stacks (sem repetir).
+pub(crate) fn describe_experience(mut item: Experience) -> Experience {
+    let achievements = std::mem::take(&mut item.achievements);
+    item.description = super::domain::merge_achievements(item.description.take(), &achievements);
+    if let Some(description) = item.description.as_deref() {
+        for stack in crate::matching::dictionary::stacks_in_text(description) {
+            if item.stacks.len() >= 40 {
+                break;
+            }
+            if !item
+                .stacks
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&stack))
+            {
+                item.stacks.push(stack);
+            }
+        }
+    }
+    item
 }
 
 pub fn propose_from_text(
@@ -1257,18 +1317,17 @@ pub fn propose_from_text(
             .push("Nenhuma seção reconhecida; confira o texto lido e preencha manualmente.".into());
     }
     let mut estimated = false;
-    let mut educations = parse_educations(
-        &lines_of(&sections, Section::Education),
-        "degree",
-        &mut estimated,
-    );
+    // Formação e cursos guardam só o ano quando o mês não foi escrito.
+    let mut educations = parse_educations(&lines_of(&sections, Section::Education), "degree");
     educations.extend(parse_educations(
         &lines_of(&sections, Section::Courses),
         "course",
-        &mut estimated,
     ));
     educations.truncate(MAX_ITEMS * 2);
-    let experiences = parse_experiences(&lines_of(&sections, Section::Experience), &mut estimated);
+    let experiences = parse_experiences(&lines_of(&sections, Section::Experience), &mut estimated)
+        .into_iter()
+        .map(describe_experience)
+        .collect();
     if estimated {
         warnings.push("Algumas datas tinham só o ano; o mês foi estimado.".into());
     }
@@ -1367,14 +1426,22 @@ Certificação Cloud - Provedor Y 05/2023
         assert_eq!(first.start_date, "2021-03");
         assert!(first.is_current);
         assert_eq!(first.end_date, None);
-        assert_eq!(first.achievements, vec!["Reduziu o tempo de build em 40%"]);
+        // Conquistas viram linhas da descrição.
+        assert!(first.achievements.is_empty());
+        assert!(first
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains("• Reduziu o tempo de build em 40%")));
         assert_eq!(first.stacks, vec!["React", "TypeScript", "Node.js"]);
         let second = &proposal.experiences[1];
         assert_eq!(second.role, "Desenvolvedora Júnior");
         assert_eq!(second.company, "Empresa Beta");
         assert_eq!(second.start_date, "2019-01");
         assert_eq!(second.end_date.as_deref(), Some("2020-12"));
-        assert_eq!(second.achievements, vec!["Manutenção de APIs"]);
+        assert!(second
+            .description
+            .as_deref()
+            .is_some_and(|text| text.ends_with("• Manutenção de APIs")));
 
         assert_eq!(proposal.educations.len(), 2);
         assert_eq!(
@@ -1384,7 +1451,8 @@ Certificação Cloud - Provedor Y 05/2023
         assert_eq!(proposal.educations[0].institution, "Universidade Exemplo");
         assert_eq!(
             proposal.educations[0].start_date.as_deref(),
-            Some("2015-01")
+            Some("2015-00"),
+            "só o ano escrito: o mês não é inventado"
         );
         assert_eq!(proposal.educations[1].kind, "course");
 
@@ -1416,7 +1484,8 @@ Certificação Cloud - Provedor Y 05/2023
             proposal.certifications[0].issued_at.as_deref(),
             Some("2023-05")
         );
-        assert!(proposal
+        // Formação com só o ano fica com só o ano: nada foi estimado.
+        assert!(!proposal
             .warnings
             .iter()
             .any(|warning| warning.contains("só o ano")));
@@ -1593,5 +1662,40 @@ Certificação Cloud - Provedor Y 05/2023
         assert_eq!(proposal.basics.full_name.as_deref(), Some("Pessoa Exemplo"));
         assert_eq!(languages_of(&proposal).len(), 2);
         assert_eq!(proposal.experiences.len(), 1);
+    }
+
+    #[test]
+    fn experience_description_gets_achievements_and_stacks() {
+        let item = describe_experience(Experience {
+            description: Some("Next, React, TypeScript".into()),
+            achievements: vec!["Entreguei o app".into()],
+            stacks: vec!["react".into(), "Figma".into()],
+            ..Experience::default()
+        });
+        assert_eq!(
+            item.description.as_deref(),
+            Some("Next, React, TypeScript\n• Entreguei o app")
+        );
+        assert!(item.achievements.is_empty());
+        assert_eq!(item.stacks, vec!["react", "Figma", "Next.js", "TypeScript"]);
+    }
+
+    #[test]
+    fn course_dates_keep_only_what_was_written() {
+        for (line, expected) in [
+            ("Curso de React - Alura 12/2023", Some("2023-12")),
+            ("Curso de React - Alura dez/2023", Some("2023-12")),
+            ("Curso de React - Alura Dec 2023", Some("2023-12")),
+            ("Curso de React - Alura dezembro de 2023", Some("2023-12")),
+            ("Curso de React - Alura 2023", Some("2023-00")),
+            ("Curso de React - Alura, concluído em 2023", Some("2023-00")),
+            ("Curso de React - Alura", None),
+        ] {
+            let items = parse_educations(&[line.to_owned()], "course");
+            assert_eq!(items.len(), 1, "{line}");
+            assert_eq!(items[0].end_date.as_deref(), expected, "{line}");
+        }
+        let certifications = parse_certifications(&["AWS Cloud Practitioner - Amazon 2022".into()]);
+        assert_eq!(certifications[0].issued_at.as_deref(), Some("2022-00"));
     }
 }
