@@ -1,4 +1,5 @@
 use serde::Serialize;
+use sqlx::{QueryBuilder, Sqlite};
 use tauri::State;
 
 use crate::app_state::AppState;
@@ -20,6 +21,38 @@ pub struct IpcError {
     code: &'static str,
     message: &'static str,
     retryable: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobSource {
+    pub public_id: String,
+    pub name: String,
+    pub url: String,
+    pub adapter: String,
+    pub status: String,
+    pub enabled: bool,
+    pub last_attempt_at: Option<i64>,
+    pub last_success_at: Option<i64>,
+    pub consecutive_failures: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobListItem {
+    pub public_id: String,
+    pub title: String,
+    pub company: Option<String>,
+    pub description: Option<String>,
+    pub location: Option<String>,
+    pub seniority: Option<String>,
+    pub workplace: Option<String>,
+    pub employment_type: Option<String>,
+    pub country_code: Option<String>,
+    pub first_seen_at: i64,
+    pub published_at: Option<i64>,
+    pub source_names: String,
+    pub source_urls: String,
 }
 
 #[tauri::command]
@@ -44,4 +77,317 @@ pub async fn health(state: State<'_, AppState>) -> Result<HealthResponse, IpcErr
         data_directory: state.app_data_dir.to_string_lossy().into_owned(),
         database_file: state.database_path.to_string_lossy().into_owned(),
     })
+}
+
+#[tauri::command]
+pub async fn list_sources(state: State<'_, AppState>) -> Result<Vec<JobSource>, IpcError> {
+    sqlx::query_as::<_, (String, String, String, String, i64, String, Option<i64>, Option<i64>, i64)>(
+        "SELECT public_id, name, url, adapter, enabled, status, last_attempt_at, last_success_at, consecutive_failures FROM job_sources ORDER BY created_at DESC, id DESC",
+    )
+    .fetch_all(&state.database)
+    .await
+    .map(|rows| {
+        rows.into_iter()
+            .map(|(public_id, name, url, adapter, enabled, status, last_attempt_at, last_success_at, consecutive_failures)| JobSource {
+                public_id,
+                name,
+                url,
+                adapter,
+                status,
+                enabled: enabled == 1,
+                last_attempt_at,
+                last_success_at,
+                consecutive_failures,
+            })
+            .collect()
+    })
+    .map_err(|_| database_error())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // Flat IPC arguments keep the existing frontend invoke contract.
+pub async fn add_job_source(
+    state: State<'_, AppState>,
+    name: String,
+    adapter: String,
+    board_url: String,
+    desired_roles: Vec<String>,
+    seniorities: Vec<String>,
+    region: String,
+    remote_brazil: bool,
+) -> Result<JobSource, IpcError> {
+    let name = name.trim();
+    let adapter = adapter.trim().to_ascii_lowercase();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(invalid_input("Informe um nome de até 100 caracteres."));
+    }
+    let (_, _, board_url) =
+        crate::collection_commands::canonical_board_url(&adapter, board_url.trim())
+            .map_err(invalid_input)?;
+    const ALLOWED_SENIORITIES: &[&str] = &[
+        "internship",
+        "trainee",
+        "junior",
+        "mid",
+        "senior",
+        "lead",
+        "unknown",
+    ];
+    let desired_roles = desired_roles
+        .into_iter()
+        .map(|role| role.trim().chars().take(80).collect::<String>())
+        .filter(|role| !role.is_empty())
+        .collect::<Vec<_>>();
+    let seniorities = seniorities
+        .into_iter()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
+    if desired_roles.is_empty()
+        || desired_roles.len() > 10
+        || seniorities.len() > ALLOWED_SENIORITIES.len()
+        || seniorities
+            .iter()
+            .any(|value| !ALLOWED_SENIORITIES.contains(&value.as_str()))
+        || region.chars().count() > 100
+    {
+        return Err(invalid_input(
+            "Revise os cargos, senioridades e região dos filtros.",
+        ));
+    }
+    let source_filter = crate::collectors::SourceFilter {
+        desired_roles,
+        seniorities,
+        region: region.trim().to_owned(),
+        remote_brazil,
+    };
+    let config_json = serde_json::json!({"filters": source_filter}).to_string();
+
+    crate::bootstrap::ensure_growth_room(&state.app_data_dir, 64 * 1024)
+        .await
+        .map_err(|_| IpcError {
+            code: "insufficient_space",
+            message: "A cota local ou o espaço livre não comporta esta operação.",
+            retryable: false,
+        })?;
+
+    let _writer = state.writer.lock().await;
+    let mut transaction = state.database.begin().await.map_err(|_| database_error())?;
+    let already_registered: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM job_sources WHERE adapter = ? AND url = ?)",
+    )
+    .bind(&adapter)
+    .bind(&board_url)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(|_| database_error())?;
+    if already_registered {
+        return Err(invalid_input(
+            "Este board já está cadastrado para esse adapter.",
+        ));
+    }
+    let inserted = sqlx::query(
+        "INSERT INTO job_sources (name, url, adapter, status, created_at, updated_at) VALUES (?, ?, ?, 'draft', ?, ?)",
+    )
+    .bind(name)
+    .bind(&board_url)
+    .bind(&adapter)
+    .bind(now_millis())
+    .bind(now_millis())
+    .execute(&mut *transaction)
+    .await
+    .map_err(|_| database_error())?;
+    sqlx::query(
+        "INSERT INTO source_configs (source_id, schema_version, config_json) VALUES (?, 1, ?)",
+    )
+    .bind(inserted.last_insert_rowid())
+    .bind(config_json)
+    .execute(&mut *transaction)
+    .await
+    .map_err(|_| database_error())?;
+    transaction.commit().await.map_err(|_| database_error())?;
+
+    Ok(JobSource {
+        public_id: sqlx::query_scalar("SELECT public_id FROM job_sources WHERE id = ?")
+            .bind(inserted.last_insert_rowid())
+            .fetch_one(&state.database)
+            .await
+            .map_err(|_| database_error())?,
+        name: name.to_owned(),
+        url: board_url,
+        adapter,
+        status: "draft".into(),
+        enabled: false,
+        last_attempt_at: None,
+        last_success_at: None,
+        consecutive_failures: 0,
+    })
+}
+
+#[tauri::command]
+pub async fn list_jobs(
+    state: State<'_, AppState>,
+    query: Option<String>,
+    offset: Option<i64>,
+    seniorities: Vec<String>,
+    workplace: Option<String>,
+    location: Option<String>,
+) -> Result<Vec<JobListItem>, IpcError> {
+    let query = query
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(100)
+        .collect::<String>()
+        .to_lowercase();
+    let offset = offset.unwrap_or(0).clamp(0, i64::MAX - 100);
+    let seniorities = normalize_seniority_filters(seniorities)?;
+    let workplace = normalize_job_filter(workplace, &["remote", "hybrid", "onsite", "unknown"])?;
+    let location = location
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(100)
+        .collect::<String>()
+        .to_lowercase();
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(group_concat(DISTINCT s.name), ''), COALESCE(group_concat(DISTINCT e.original_url), '') FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id WHERE (",
+    );
+    builder
+        .push_bind(&query)
+        .push(" = '' OR instr(lower(j.title || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(j.description_plain, '')), ")
+        .push_bind(&query)
+        .push(") > 0)");
+    builder.push(" AND (");
+    if seniorities.is_empty() {
+        builder.push("1 = 1");
+    } else {
+        builder.push("COALESCE(j.seniority, 'unknown') IN (");
+        let mut separated = builder.separated(", ");
+        for value in &seniorities {
+            separated.push_bind(value);
+        }
+        separated.push_unseparated(")");
+    }
+    builder
+        .push(") AND (")
+        .push_bind(&workplace)
+        .push(" IS NULL OR (")
+        .push_bind(&workplace)
+        .push(" = 'unknown' AND j.workplace IS NULL) OR j.workplace = ")
+        .push_bind(&workplace)
+        .push(")");
+    builder
+        .push(" AND (")
+        .push_bind(&location)
+        .push(" = '' OR instr(lower(COALESCE(j.location_text, '')), ")
+        .push_bind(&location)
+        .push(") > 0)");
+    builder.push(" GROUP BY j.id ORDER BY j.first_seen_at DESC, j.id DESC LIMIT 50 OFFSET ");
+    builder.push_bind(offset);
+    let rows = builder
+        .build_query_as::<(
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            i64,
+            Option<i64>,
+            String,
+            String,
+        )>()
+        .fetch_all(&state.database)
+        .await
+        .map_err(|_| database_error())?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| JobListItem {
+            public_id: row.0,
+            title: row.1,
+            company: row.2,
+            description: row.3,
+            location: row.4,
+            seniority: row.5,
+            workplace: row.6,
+            employment_type: row.7,
+            country_code: row.8,
+            first_seen_at: row.9,
+            published_at: row.10,
+            source_names: row.11,
+            source_urls: row.12,
+        })
+        .collect())
+}
+
+fn normalize_seniority_filters(values: Vec<String>) -> Result<Vec<String>, IpcError> {
+    const ALLOWED: &[&str] = &[
+        "internship",
+        "trainee",
+        "junior",
+        "mid",
+        "senior",
+        "lead",
+        "unknown",
+    ];
+    if values.len() > ALLOWED.len() {
+        return Err(invalid_input("Filtro de senioridade inválido."));
+    }
+    let mut normalized = Vec::new();
+    for value in values {
+        let value = value.trim().to_ascii_lowercase();
+        if value.is_empty() {
+            continue;
+        }
+        if !ALLOWED.contains(&value.as_str()) {
+            return Err(invalid_input("Filtro de senioridade inválido."));
+        }
+        if !normalized.contains(&value) {
+            normalized.push(value);
+        }
+    }
+    Ok(normalized)
+}
+
+fn normalize_job_filter(
+    value: Option<String>,
+    allowed: &[&str],
+) -> Result<Option<String>, IpcError> {
+    let Some(value) = value.filter(|value| !value.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let value = value.trim().to_ascii_lowercase();
+    if !allowed.contains(&value.as_str()) {
+        return Err(invalid_input("Filtro de vaga inválido."));
+    }
+    Ok(Some(value))
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as i64
+}
+
+fn invalid_input(message: &'static str) -> IpcError {
+    IpcError {
+        code: "invalid_input",
+        message,
+        retryable: false,
+    }
+}
+
+fn database_error() -> IpcError {
+    IpcError {
+        code: "database_error",
+        message: "Não foi possível concluir a operação no banco local.",
+        retryable: true,
+    }
 }

@@ -1,11 +1,16 @@
 mod app_state;
 mod bootstrap;
+mod collection_commands;
+pub mod collectors;
 mod commands;
+pub mod http_client;
+mod pipeline;
 
 use tauri::Manager;
 
 pub fn run() -> Result<(), tauri::Error> {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -17,6 +22,20 @@ pub fn run() -> Result<(), tauri::Error> {
             app.manage(state);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![commands::health])
+        .invoke_handler(tauri::generate_handler![
+            commands::health,
+            commands::list_sources,
+            commands::add_job_source,
+            commands::list_jobs,
+            collection_commands::save_source_filters,
+            collection_commands::get_source_filters,
+            collection_commands::deactivate_source,
+            collection_commands::validate_source,
+            collection_commands::activate_source,
+            collection_commands::collect_source,
+            collection_commands::list_scan_history,
+            collection_commands::get_job,
+            collection_commands::open_job_url
+        ])
         .run(tauri::generate_context!())
 }

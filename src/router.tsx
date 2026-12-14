@@ -5,7 +5,9 @@ import {
   Outlet,
 } from "@tanstack/react-router";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
+import { JobsPage } from "./features/jobs/JobsPage";
 import { PlaceholderPage } from "./features/placeholders/PlaceholderPage";
+import { SourcesPage } from "./features/sources/SourcesPage";
 import { AppShell } from "./shell/AppShell";
 
 const rootRoute = createRootRoute({
@@ -24,7 +26,7 @@ const overviewRoute = createRoute({
 const jobsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/jobs",
-  component: () => <PlaceholderPage title="Vagas" />,
+  component: JobsPage,
 });
 const applicationsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -54,7 +56,7 @@ const radarRoute = createRoute({
 const sourcesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sources",
-  component: () => <PlaceholderPage title="Fontes" />,
+  component: SourcesPage,
 });
 const activityRoute = createRoute({
   getParentRoute: () => rootRoute,

@@ -11,6 +11,86 @@ export type HealthResponse = {
 
 export type IpcError = { code: string; message: string; retryable: boolean };
 
+export type JobSource = {
+  publicId: string;
+  name: string;
+  url: string;
+  adapter: string;
+  status: string;
+  enabled: boolean;
+  lastAttemptAt: number | null;
+  lastSuccessAt: number | null;
+  consecutiveFailures: number;
+};
+
+export type SourceFilters = {
+  desiredRoles: string[];
+  seniorities: string[];
+  region: string;
+  remoteBrazil: boolean;
+};
+
+export type JobListItem = {
+  publicId: string;
+  title: string;
+  company: string | null;
+  description: string | null;
+  location: string | null;
+  seniority: string | null;
+  workplace: string | null;
+  employmentType: string | null;
+  countryCode: string | null;
+  firstSeenAt: number;
+  publishedAt: number | null;
+  sourceNames: string;
+  sourceUrls: string;
+};
+
+export type ValidationPreview = {
+  runId: string;
+  complete: boolean;
+  receivedCount: number;
+  matchingCount: number;
+  sampleTitles: string[];
+  warning: string | null;
+};
+
+export type CollectionSummary = {
+  runId: string;
+  state: string;
+  complete: boolean;
+  counts: {
+    inserted: number;
+    updated: number;
+    ignored: number;
+    locationWarnings: number;
+  };
+};
+
+export type ScanHistoryItem = {
+  runId: string;
+  sourceName: string;
+  state: string;
+  startedAt: number;
+  finishedAt: number | null;
+  complete: boolean;
+  pagesScanned: number;
+  countsJson: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+};
+
+export type JobDetail = Omit<JobListItem, "sourceNames" | "sourceUrls"> & {
+  countryCode: string | null;
+  lastSeenAt: number;
+  sources: {
+    sourceName: string;
+    url: string;
+    firstSeenAt: number;
+    lastSeenAt: number;
+  }[];
+};
+
 export function isIpcError(error: unknown): error is IpcError {
   if (typeof error !== "object" || error === null) return false;
   const candidate = error as Partial<IpcError>;
@@ -34,4 +114,98 @@ export function getIpcErrorMessage(error: unknown): string {
 
 export function getHealth(): Promise<HealthResponse> {
   return invoke<HealthResponse>("health");
+}
+
+export function listSources(): Promise<JobSource[]> {
+  return invoke<JobSource[]>("list_sources");
+}
+
+export function addJobSource(
+  name: string,
+  adapter: string,
+  boardUrl: string,
+  desiredRoles: string[],
+  seniorities: string[],
+  region: string,
+  remoteBrazil: boolean,
+): Promise<JobSource> {
+  return invoke<JobSource>("add_job_source", {
+    name,
+    adapter,
+    boardUrl,
+    desiredRoles,
+    seniorities,
+    region,
+    remoteBrazil,
+  });
+}
+
+export function listJobs(
+  query: string,
+  offset: number,
+  seniorities: string[],
+  workplace: string,
+  location: string,
+): Promise<JobListItem[]> {
+  return invoke<JobListItem[]>("list_jobs", {
+    query,
+    offset,
+    seniorities,
+    workplace: workplace || null,
+    location,
+  });
+}
+
+export function saveSourceFilters(
+  publicId: string,
+  desiredRoles: string[],
+  seniorities: string[],
+  region: string,
+  remoteBrazil: boolean,
+): Promise<void> {
+  return invoke("save_source_filters", {
+    publicId,
+    desiredRoles,
+    seniorities,
+    region,
+    remoteBrazil,
+  });
+}
+
+export function getSourceFilters(publicId: string): Promise<SourceFilters> {
+  return invoke<SourceFilters>("get_source_filters", { publicId });
+}
+
+export function deactivateSource(publicId: string): Promise<void> {
+  return invoke("deactivate_source", { publicId });
+}
+
+export function validateSource(
+  publicId: string,
+  confirmAccess: boolean,
+): Promise<ValidationPreview> {
+  return invoke<ValidationPreview>("validate_source", {
+    publicId,
+    confirmAccess,
+  });
+}
+
+export function activateSource(publicId: string): Promise<void> {
+  return invoke("activate_source", { publicId });
+}
+
+export function collectSource(publicId: string): Promise<CollectionSummary> {
+  return invoke<CollectionSummary>("collect_source", { publicId });
+}
+
+export function listScanHistory(limit = 20): Promise<ScanHistoryItem[]> {
+  return invoke<ScanHistoryItem[]>("list_scan_history", { limit });
+}
+
+export function getJob(publicId: string): Promise<JobDetail> {
+  return invoke<JobDetail>("get_job", { publicId });
+}
+
+export function openJobUrl(publicId: string): Promise<void> {
+  return invoke("open_job_url", { publicId });
 }

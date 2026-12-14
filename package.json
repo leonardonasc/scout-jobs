@@ -10,6 +10,7 @@
     "tauri": "tauri",
     "typecheck": "tsc -b",
     "lint": "biome check .",
+    "test:frontend": "bun test",
     "format": "biome format --write .",
     "fmt:rust": "cargo fmt --check --manifest-path src-tauri/Cargo.toml",
     "check:rust": "cargo check --locked --manifest-path src-tauri/Cargo.toml",

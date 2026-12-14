@@ -16,7 +16,7 @@ Preferir controles de janela nativos inicialmente (min/max/close); custom titleb
 
 ## Telas
 - Dashboard: novas hoje, alta compatibilidade, candidaturas, oportunidades recentes, últimas/próximas coletas; dados reais, nunca mock na produção.
-- Vagas: agrupamento por dia, busca FTS, filtros senioridade/modalidade/local/status/score/coverage, não lidas/favoritos, lista e painel detalhe com requisitos e evidências, abrir link, marcar lida, salvar, otimizar.
+- Vagas: cards agrupados por dia (título, empresa, local/modalidade, score e selo "análise incompleta" quando aplicável), busca FTS, filtros senioridade/modalidade/local/status/coverage e compatibilidade mínima (70% padrão), não lidas/favoritos. Card abre modal acessível (foco preso, Esc fecha, retorno de foco) com descrição completa, stacks/requisitos e evidências, explicação da compatibilidade, abrir link, marcar lida, salvar e botão "Otimizar currículo para esta vaga" com progresso e resultado em PDF.
 - Fontes: catálogo, status, contagens, erro, última/próxima coleta, adicionar/testar URL, preview, sugestões, import/export JSON, pausar/revalidar.
 - Perfil: seções editáveis, importação com diff, evidências e privacidade, direcionamentos.
 - Currículos: editor e preview, ATS coverage/alertas, versões, escolha template/idioma, gerar/exportar, rascunhos revisáveis.
