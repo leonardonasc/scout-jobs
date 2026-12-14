@@ -1,6 +1,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Command, Monitor, Moon, Sun, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { IconTooltips } from "@/components/ui/IconTooltips";
 import { CommandPalette, type PaletteAction } from "./CommandPalette";
 import { NAV_ITEMS, navItemFor } from "./navigation";
 import { UpdateBadge } from "./UpdateBadge";
@@ -54,6 +55,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-frame">
+      <IconTooltips />
       <a className="skip-link" href="#main-content">
         Pular para o conteúdo
       </a>
