@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Check,
@@ -13,11 +13,15 @@ import {
   cancelDataImport,
   clearProfile,
   confirmDataImport,
+  createBackupNow,
   type DataCounts,
   exportData,
+  getBackupStatus,
   getIpcErrorMessage,
   type ImportSummary,
   inspectDataImport,
+  inspectLocalBackup,
+  setAutoBackup,
 } from "../../lib/tauri";
 import { BackgroundCard } from "./BackgroundCard";
 import { StorageCard } from "./StorageCard";
@@ -78,6 +82,36 @@ export function SettingsPage() {
       if (summary) setPending(summary);
     },
   });
+  const backupStatus = useQuery({
+    queryKey: ["backup-status"],
+    queryFn: getBackupStatus,
+    retry: 0,
+  });
+  const backupNow = useMutation({
+    networkMode: "always",
+    mutationFn: createBackupNow,
+    onSuccess: (file) => {
+      setNotice(
+        `Backup criado: ${file.name} (${formatBytes(file.bytes)}). Para proteger contra falha do disco, exporte uma cópia para outro lugar.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["backup-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["storage-usage"] });
+    },
+  });
+  const toggleAuto = useMutation({
+    networkMode: "always",
+    mutationFn: setAutoBackup,
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["backup-status"] }),
+  });
+  const localInspector = useMutation({
+    networkMode: "always",
+    mutationFn: inspectLocalBackup,
+    onSuccess: (summary) => {
+      setNotice(null);
+      setPending(summary);
+    },
+  });
   const restorer = useMutation({
     networkMode: "always",
     mutationFn: (token: string) => confirmDataImport(token),
@@ -106,10 +140,18 @@ export function SettingsPage() {
   const busy =
     exporter.isPending ||
     inspector.isPending ||
+    backupNow.isPending ||
+    localInspector.isPending ||
     restorer.isPending ||
     clearer.isPending;
   const error =
-    exporter.error ?? inspector.error ?? restorer.error ?? clearer.error;
+    exporter.error ??
+    inspector.error ??
+    restorer.error ??
+    clearer.error ??
+    backupNow.error ??
+    localInspector.error ??
+    toggleAuto.error;
 
   function cancel() {
     if (pending) void cancelDataImport(pending.token);
@@ -168,7 +210,66 @@ export function SettingsPage() {
             <Upload size={14} />
             {inspector.isPending ? "Verificando arquivo…" : "Importar dados"}
           </Button>
+          <Button
+            className="secondary-button"
+            type="button"
+            disabled={busy || pending !== null}
+            onClick={() => {
+              setNotice(null);
+              backupNow.mutate();
+            }}
+          >
+            <DatabaseBackup size={14} />
+            {backupNow.isPending ? "Criando backup…" : "Fazer backup agora"}
+          </Button>
         </div>
+
+        {backupStatus.data && (
+          <div className="settings-backups">
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={backupStatus.data.autoEnabled}
+                disabled={toggleAuto.isPending}
+                onChange={(event) => toggleAuto.mutate(event.target.checked)}
+              />
+              Backup automático diário (guarda os {backupStatus.data.keep} mais
+              recentes nesta pasta do Scout)
+            </label>
+            {backupStatus.data.lastError && (
+              <p className="query-error inline-error" role="alert">
+                Último backup automático falhou: {backupStatus.data.lastError}
+              </p>
+            )}
+            {backupStatus.data.backups.length === 0 ? (
+              <p className="resume-hint">Nenhum backup guardado ainda.</p>
+            ) : (
+              <ul className="plain-list">
+                {backupStatus.data.backups.map((file) => (
+                  <li key={file.name} className="settings-backup-row">
+                    <span>
+                      {formatDate(file.createdAt)} ·{" "}
+                      {file.origin === "auto" ? "automático" : "manual"} ·{" "}
+                      {formatBytes(file.bytes)}
+                    </span>
+                    <Button
+                      className="link-button"
+                      type="button"
+                      disabled={busy || pending !== null}
+                      onClick={() => localInspector.mutate(file.name)}
+                    >
+                      Restaurar…
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="resume-hint">
+              Estes backups ficam no mesmo disco. Exporte uma cópia para outro
+              lugar de vez em quando.
+            </p>
+          </div>
+        )}
 
         {notice && (
           <p className="settings-notice" role="status">
@@ -321,10 +422,7 @@ export function SettingsPage() {
         <div className="card-heading">
           <div>
             <h2>Em breve</h2>
-            <p>
-              Modos econômico e jogo e backups automáticos diários (Fases 6 e 9
-              do roadmap).
-            </p>
+            <p>Modos econômico e jogo (roadmap).</p>
           </div>
         </div>
       </section>

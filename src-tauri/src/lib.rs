@@ -1,6 +1,7 @@
 mod app_state;
 mod applications;
 mod autostart;
+mod backups;
 mod bootstrap;
 mod catalog;
 mod collection_commands;
@@ -118,6 +119,10 @@ pub fn run() -> Result<(), tauri::Error> {
             profile::import_commands::parse_resume_import,
             profile::import_commands::fetch_github_import,
             data_transfer::export_data,
+            backups::get_backup_status,
+            backups::set_auto_backup,
+            backups::create_backup_now,
+            backups::inspect_local_backup,
             data_transfer::inspect_data_import,
             data_transfer::confirm_data_import,
             data_transfer::cancel_data_import,

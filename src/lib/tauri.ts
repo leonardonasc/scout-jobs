@@ -336,6 +336,38 @@ export function confirmDataImport(token: string) {
   return invoke<RestoreResult>("confirm_data_import", { token });
 }
 
+export type BackupFile = {
+  name: string;
+  origin: "auto" | "manual";
+  createdAt: number;
+  bytes: number;
+};
+
+export type BackupStatus = {
+  autoEnabled: boolean;
+  lastAutoAt: number | null;
+  lastError: string | null;
+  backups: BackupFile[];
+  keep: number;
+};
+
+export function getBackupStatus() {
+  return invoke<BackupStatus>("get_backup_status");
+}
+
+export function setAutoBackup(enabled: boolean) {
+  return invoke<boolean>("set_auto_backup", { enabled });
+}
+
+export function createBackupNow() {
+  return invoke<BackupFile>("create_backup_now");
+}
+
+/** Prepara a restauração de um backup da pasta (confirmar com o token). */
+export function inspectLocalBackup(name: string) {
+  return invoke<ImportSummary>("inspect_local_backup", { name });
+}
+
 export function cancelDataImport(token: string) {
   return invoke<void>("cancel_data_import", { token });
 }

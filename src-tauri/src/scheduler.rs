@@ -361,6 +361,13 @@ async fn cycle(app: &AppHandle, trigger: &'static str) {
         return;
     };
     daily_cleanup(&state, &scheduler).await;
+    // Backup automático diário (meta de 7). Falha fica registrada e não
+    // impede a coleta.
+    if let Some(result) = crate::backups::daily(&state, now_millis()).await {
+        if result.is_ok() {
+            let _ = app.emit("storage:changed", serde_json::Value::Null);
+        }
+    }
     let pool = &state.database;
     let paused = paused_until(pool).await.unwrap_or(None);
     let active = active_sources(pool).await;

@@ -2873,3 +2873,16 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
+
+.settings-backups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.settings-backup-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}

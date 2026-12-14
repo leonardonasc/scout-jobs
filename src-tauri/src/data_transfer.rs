@@ -455,6 +455,11 @@ fn open_archive(source: &Path) -> Result<zip::ZipArchive<std::fs::File>, Transfe
     Ok(archive)
 }
 
+/// Data de criação de um backup, lendo só o manifesto (validado).
+pub(crate) fn backup_created_at(source: &Path) -> Result<i64, TransferError> {
+    read_manifest(source).map(|manifest| manifest.created_at)
+}
+
 /// Lê e valida o manifesto (formato, versão do formato e tamanho declarado).
 fn read_manifest(source: &Path) -> Result<Manifest, TransferError> {
     let mut archive = open_archive(source)?;
