@@ -270,3 +270,14 @@ Pedido do usuário (14/12/2026): "o app recebe meu currículo e já busca vagas 
   - **PIN opcional** (SYS-05/D11): cancelado pelo usuário em 14/12/2026 (respondeu "Deixar de fora" e depois "cancela a ideia de pin/senha"). O app não tem PIN nem login; os dados ficam protegidos pela conta do Windows.
   - **Updater:** passa para a Fase 10 como pendência a decidir com o usuário. Exige chave de assinatura fora do repositório e um canal de releases.
   - **Credenciais no Credential Manager:** sem API key externa hoje, nada a guardar.
+
+## Registro — Fase 10, polimento e distribuição (14/12/2026)
+- **Visão geral:** substitui o placeholder. Enquanto faltar algo, mostra "Primeiros passos" na ordem: perfil (nome e experiência ou competência), fontes ativas e vagas. Depois mostra as vagas mais compatíveis, as candidaturas em andamento com os próximos compromissos e a última coleta.
+- **Sobre:** versão, "Abrir pasta de dados" e licenças de terceiros: 562 crates Rust (dependências normais para Windows x64) e 30 pacotes npm de produção. A lista é gerada por `scripts/third-party-licenses.ts` e carregada só nessa página. Não há licença copyleft (GPL/LGPL/AGPL) na lista.
+- **Desempenho:** as páginas secundárias carregam sob demanda. O pacote inicial caiu de 702 kB para 533 kB (174 kB gzip); o resto é React, o roteador, o React Query e os ícones.
+- **Acessibilidade:** link "Pular para o conteúdo" e `main` focável.
+- **Instalador:** NSIS para o usuário atual (sem administrador), em português, com o bootstrapper do WebView2 só quando ele falta. O perfil release usa `strip` e LTO "thin".
+  - Medido em 14/12/2026: `Scout_0.1.0_x64-setup.exe` com 17,9 MiB e `scout.exe` com 67,7 MiB. A maior parte do executável é o Typst, com as fontes embutidas para o PDF do currículo.
+  - Build release de cerca de 11 min nesta máquina. O instalador não é assinado (aviso do SmartScreen) e nada foi publicado.
+- **Pendente, decisão do usuário:** atualização automática (Tauri updater). Exige um par de chaves de assinatura guardado fora do repositório e um canal de publicação, como GitHub Releases. Até lá, a atualização é manual: rodar o instalador novo preserva os dados.
+- **Não verificado:** instalação num Windows limpo e leitores de tela reais.
