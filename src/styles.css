@@ -2430,3 +2430,11 @@ h1 {
   gap: 10px;
   padding: 0 18px 16px;
 }
+
+.jobs-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}

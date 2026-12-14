@@ -16,7 +16,14 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { getIpcErrorMessage, getJob, listJobs, openJobUrl } from "@/lib/tauri";
+import {
+  getIpcErrorMessage,
+  getJob,
+  listJobs,
+  listSources,
+  openJobUrl,
+} from "@/lib/tauri";
+import { EMPTY_TEXT, emptyReason } from "./emptyState";
 import { ManualImport } from "./ManualImport";
 import { MatchExplanation } from "./MatchExplanation";
 import {
@@ -74,6 +81,28 @@ export function JobsPage() {
     retry: 0,
   });
   const jobItems = jobs.data?.pages.flat() ?? [];
+  const listEmpty = Boolean(jobs.data) && jobItems.length === 0;
+  const sources = useQuery({
+    queryKey: ["sources"],
+    queryFn: listSources,
+    enabled: listEmpty,
+    retry: 0,
+  });
+  // Lista vazia: existe alguma vaga sem busca nem filtros?
+  const anyJob = useQuery({
+    queryKey: ["jobs", "any"],
+    queryFn: () => listJobs("", 0, [], "", "", 0),
+    enabled: listEmpty,
+    retry: 0,
+  });
+  const empty = emptyReason({
+    search,
+    filtersActive:
+      seniorities.length > 0 || workplace !== "" || location.trim() !== "",
+    minScore,
+    sources: sources.data,
+    hasAnyJob: (anyJob.data?.length ?? 0) > 0,
+  });
 
   const groupedJobs = new Map<string, typeof jobItems>();
   for (const job of jobItems) {
@@ -206,23 +235,46 @@ export function JobsPage() {
           {getIpcErrorMessage(jobs.error)}
         </div>
       )}
-      {jobs.data && jobItems.length === 0 && !jobs.isError && (
+      {listEmpty && !jobs.isError && !anyJob.isPending && (
         <div className="empty-panel jobs-empty">
           <div className="empty-symbol">
             <BriefcaseBusiness size={17} />
           </div>
-          <h2>
-            {search
-              ? "Nenhuma vaga corresponde à busca"
-              : minScore > 0
-                ? `Nenhuma vaga com ${minScore}% ou mais de compatibilidade`
-                : "Nenhuma vaga salva ainda"}
-          </h2>
-          <p>
-            {minScore > 0
-              ? "Reduza a compatibilidade mínima ou escolha “Mostrar todas”. Vagas com análise incompleta nunca são escondidas."
-              : "As vagas aparecerão aqui depois de uma coleta aprovada e concluída."}
-          </p>
+          <h2>{EMPTY_TEXT[empty].title}</h2>
+          <p>{EMPTY_TEXT[empty].body}</p>
+          {(empty === "no-sources" ||
+            empty === "sources-inactive" ||
+            empty === "never-collected" ||
+            empty === "collected-nothing") && (
+            <div className="jobs-empty-actions">
+              <Link className="secondary-button primary" to="/sources">
+                {empty === "no-sources" ? "Adicionar fonte" : "Abrir Fontes"}
+              </Link>
+              <Button
+                className="secondary-button"
+                type="button"
+                onClick={() => setImporting(true)}
+              >
+                <Plus size={14} /> Importar vaga
+              </Button>
+              {empty !== "no-sources" && (
+                <Link className="secondary-button" to="/activity">
+                  Ver Atividade
+                </Link>
+              )}
+            </div>
+          )}
+          {empty === "min-score" && (
+            <div className="jobs-empty-actions">
+              <Button
+                className="secondary-button"
+                type="button"
+                onClick={() => changeMinScore(0)}
+              >
+                Mostrar todas
+              </Button>
+            </div>
+          )}
         </div>
       )}
       {!jobs.isError && (
