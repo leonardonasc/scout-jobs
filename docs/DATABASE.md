@@ -28,7 +28,7 @@ Implementado na migration `0004_profile.sql` (Fase 3). Diferenças em relação 
 - jobs_fts: FTS5 title, company, description, skills using rowid job id; maintain via transactional projection/triggers; test insert/update/delete/rebuild. Escape user query or provide explicit advanced syntax; do not pass arbitrary MATCH grammar unintentionally.
 
 ### Fontes e coleta
-- job_sources: public_id, name, url, adapter, enabled, interval_seconds, next_run_at, last_success_at, consecutive_failures, pause_reason, exhaustive flag, scope_revision, status.
+- job_sources (adapter `greenhouse|lever|ashby` e, desde `0011_api_sources.sql`, `himalayas|remotive|jobicy|remoteok`; fontes do catálogo têm `"catalog": true` no `config_json`): public_id, name, url, adapter, enabled, interval_seconds, next_run_at, last_success_at, consecutive_failures, pause_reason, exhaustive flag, scope_revision, status.
 - source_configs: source_id UNIQUE, schema_version, config_json (no secrets), policy_reviewed_at; source_suggestions: url, origin, reason, status, detected_at, UNIQUE canonical URL.
 - scan_runs: trigger, state, start/end, aggregate_counts_json; scan_source_runs: scan_run_id, source_id, state, started/finished, complete, scope_revision, pages_scanned, counts_json; scan_errors: source_run_id, code, sanitized_message, timestamp.
 
