@@ -2886,3 +2886,15 @@ h1 {
   justify-content: space-between;
   gap: 12px;
 }
+
+.settings-protect {
+  margin-top: 12px;
+}
+
+.settings-password-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin-top: 8px;
+}

@@ -468,3 +468,45 @@ async fn clearing_profile_keeps_jobs_and_a_safety_snapshot() {
     assert_eq!(document.basics.full_name, "Novo Começo");
     state.database.close().await;
 }
+
+#[tokio::test]
+async fn password_protected_export_round_trips_and_refuses_wrong_password() {
+    let source_root = tempfile::tempdir().unwrap();
+    let source = start(source_root.path()).await;
+    seed(&source, "Ana Protegida", &["Inglês"]).await;
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("protegido.scoutbackup");
+    export_encrypted(&source, &file, "senha forte 123".into())
+        .await
+        .unwrap();
+    assert!(crate::backup_crypto::is_encrypted(&file).unwrap());
+    // Sem senha o arquivo não é lido como backup comum.
+    assert!(read_manifest(&file).is_err());
+
+    let target_root = tempfile::tempdir().unwrap();
+    let target = start(target_root.path()).await;
+    let wrong = stage_encrypted(&target, &file, "senha errada 1".into()).await;
+    assert!(matches!(
+        wrong,
+        Err(TransferError::Crypto(
+            crate::backup_crypto::CryptoError::WrongPasswordOrCorrupted
+        ))
+    ));
+    let summary = stage_encrypted(&target, &file, "senha forte 123".into())
+        .await
+        .unwrap();
+    assert_eq!(summary.file_name, "protegido.scoutbackup");
+    assert_eq!(
+        summary.incoming.profile_name.as_deref(),
+        Some("Ana Protegida")
+    );
+    apply_import(&target, &summary.token).await.unwrap();
+    // Nenhuma cópia em claro fica na pasta temporária.
+    let leftovers: Vec<_> = std::fs::read_dir(target_root.path().join("temp"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("import-") || name.starts_with("export-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}

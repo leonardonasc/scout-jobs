@@ -323,8 +323,20 @@ export type ImportSummary = {
 export type RestoreResult = { counts: DataCounts; safetyBackup: string };
 
 /** Abre o diálogo nativo de salvar; `null` quando o usuário cancela. */
-export function exportData() {
-  return invoke<ExportSummary | null>("export_data");
+/** Com senha (mínimo 8 caracteres), o arquivo sai cifrado. */
+export function exportData(password?: string) {
+  return invoke<ExportSummary | null>("export_data", {
+    password: password || null,
+  });
+}
+
+/** Segunda etapa da importação de um backup protegido por senha. */
+export function unlockDataImport(password: string) {
+  return invoke<ImportSummary>("unlock_data_import", { password });
+}
+
+export function cancelLockedImport() {
+  return invoke<void>("cancel_locked_import");
 }
 
 /** Abre o diálogo nativo, valida o arquivo e devolve o resumo; não altera dados. */

@@ -97,6 +97,7 @@ async fn initialize_at_with_available_space(
         collecting_sources: std::sync::Mutex::new(std::collections::HashSet::new()),
         public_boards_domain: tokio::sync::Semaphore::new(1),
         pending_restore: std::sync::Mutex::new(None),
+        locked_import: std::sync::Mutex::new(None),
     })
 }
 

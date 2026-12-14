@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   cancelDataImport,
+  cancelLockedImport,
   clearProfile,
   confirmDataImport,
   createBackupNow,
@@ -21,7 +22,9 @@ import {
   type ImportSummary,
   inspectDataImport,
   inspectLocalBackup,
+  isIpcError,
   setAutoBackup,
+  unlockDataImport,
 } from "../../lib/tauri";
 import { BackgroundCard } from "./BackgroundCard";
 import { StorageCard } from "./StorageCard";
@@ -40,6 +43,8 @@ const ROWS: { key: Exclude<keyof DataCounts, "profileName">; label: string }[] =
     { key: "scanRuns", label: "Histórico de coletas" },
     { key: "applications", label: "Candidaturas" },
   ];
+
+const MIN_PASSWORD = 8;
 
 function formatBytes(bytes: number) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -64,16 +69,33 @@ export function SettingsPage() {
     if (pendingToken) restoreRef.current?.focus();
   }, [pendingToken]);
 
+  const [protect, setProtect] = useState(false);
+  const [exportPassword, setExportPassword] = useState("");
+  const [exportConfirm, setExportConfirm] = useState("");
+  const passwordProblem = !protect
+    ? null
+    : exportPassword.length < MIN_PASSWORD
+      ? `A senha precisa ter pelo menos ${MIN_PASSWORD} caracteres.`
+      : exportPassword !== exportConfirm
+        ? "As duas senhas não são iguais."
+        : null;
   const exporter = useMutation({
     networkMode: "always",
-    mutationFn: exportData,
+    mutationFn: () => exportData(protect ? exportPassword : undefined),
     onSuccess: (summary) => {
-      if (summary)
+      if (summary) {
         setNotice(
-          `Arquivo salvo: ${summary.fileName} (${formatBytes(summary.bytes)}). Guarde-o fora deste computador.`,
+          protect
+            ? `Arquivo protegido salvo: ${summary.fileName} (${formatBytes(summary.bytes)}). Sem a senha ninguém abre o arquivo, nem você: o Scout não guarda a senha.`
+            : `Arquivo salvo: ${summary.fileName} (${formatBytes(summary.bytes)}). Guarde-o fora deste computador.`,
         );
+        setExportPassword("");
+        setExportConfirm("");
+      }
     },
   });
+  const [locked, setLocked] = useState(false);
+  const [importPassword, setImportPassword] = useState("");
   const inspector = useMutation({
     networkMode: "always",
     mutationFn: inspectDataImport,
@@ -81,7 +103,28 @@ export function SettingsPage() {
       setNotice(null);
       if (summary) setPending(summary);
     },
+    onError: (failure) => {
+      if (isIpcError(failure) && failure.code === "password_required") {
+        setLocked(true);
+        inspector.reset();
+      }
+    },
   });
+  const unlocker = useMutation({
+    networkMode: "always",
+    mutationFn: unlockDataImport,
+    onSuccess: (summary) => {
+      setLocked(false);
+      setImportPassword("");
+      setPending(summary);
+    },
+  });
+  function cancelLocked() {
+    void cancelLockedImport();
+    setLocked(false);
+    setImportPassword("");
+    unlocker.reset();
+  }
   const backupStatus = useQuery({
     queryKey: ["backup-status"],
     queryFn: getBackupStatus,
@@ -141,6 +184,7 @@ export function SettingsPage() {
     exporter.isPending ||
     inspector.isPending ||
     backupNow.isPending ||
+    unlocker.isPending ||
     localInspector.isPending ||
     restorer.isPending ||
     clearer.isPending;
@@ -151,7 +195,8 @@ export function SettingsPage() {
     clearer.error ??
     backupNow.error ??
     localInspector.error ??
-    toggleAuto.error;
+    toggleAuto.error ??
+    unlocker.error;
 
   function cancel() {
     if (pending) void cancelDataImport(pending.token);
@@ -192,7 +237,7 @@ export function SettingsPage() {
           <Button
             className="secondary-button"
             type="button"
-            disabled={busy || pending !== null}
+            disabled={busy || pending !== null || passwordProblem !== null}
             onClick={() => {
               setNotice(null);
               exporter.mutate();
@@ -204,7 +249,7 @@ export function SettingsPage() {
           <Button
             className="secondary-button"
             type="button"
-            disabled={busy || pending !== null}
+            disabled={busy || pending !== null || locked}
             onClick={() => inspector.mutate()}
           >
             <Upload size={14} />
@@ -223,6 +268,96 @@ export function SettingsPage() {
             {backupNow.isPending ? "Criando backup…" : "Fazer backup agora"}
           </Button>
         </div>
+
+        <div className="settings-protect">
+          <label className="settings-toggle" htmlFor={`${headingId}-protect`}>
+            <input
+              id={`${headingId}-protect`}
+              className="settings-toggle-input"
+              type="checkbox"
+              checked={protect}
+              onChange={(event) => setProtect(event.target.checked)}
+            />
+            <span>
+              Proteger o arquivo exportado com senha
+              <small className="settings-toggle-note">
+                Opcional. Se você esquecer a senha, o arquivo não pode ser
+                aberto: o Scout não guarda nem recupera a senha.
+              </small>
+            </span>
+          </label>
+          {protect && (
+            <div className="settings-password-row">
+              <label className="profile-field">
+                Senha
+                <input
+                  type="password"
+                  value={exportPassword}
+                  onChange={(event) => setExportPassword(event.target.value)}
+                  autoComplete="new-password"
+                  maxLength={256}
+                />
+              </label>
+              <label className="profile-field">
+                Repita a senha
+                <input
+                  type="password"
+                  value={exportConfirm}
+                  onChange={(event) => setExportConfirm(event.target.value)}
+                  autoComplete="new-password"
+                  maxLength={256}
+                />
+              </label>
+              {passwordProblem && exportPassword.length > 0 && (
+                <small className="settings-toggle-note">
+                  {passwordProblem}
+                </small>
+              )}
+            </div>
+          )}
+        </div>
+
+        {locked && (
+          <form
+            className="settings-restore"
+            aria-label="Senha do backup"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (importPassword) unlocker.mutate(importPassword);
+            }}
+          >
+            <p>Este backup é protegido por senha.</p>
+            <label className="profile-field">
+              Senha do backup
+              <input
+                type="password"
+                value={importPassword}
+                onChange={(event) => setImportPassword(event.target.value)}
+                autoComplete="current-password"
+                maxLength={256}
+                // biome-ignore lint/a11y/noAutofocus: o campo aparece logo após a escolha do arquivo
+                autoFocus
+              />
+            </label>
+            <div className="settings-actions">
+              <Button
+                className="secondary-button primary"
+                type="submit"
+                disabled={!importPassword || unlocker.isPending}
+              >
+                {unlocker.isPending ? "Abrindo…" : "Abrir backup"}
+              </Button>
+              <Button
+                className="secondary-button"
+                type="button"
+                disabled={unlocker.isPending}
+                onClick={cancelLocked}
+              >
+                Cancelar
+              </Button>
+            </div>
+          </form>
+        )}
 
         {backupStatus.data && (
           <div className="settings-backups">
