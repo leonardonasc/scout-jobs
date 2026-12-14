@@ -67,6 +67,8 @@ pub struct JobListItem {
     pub match_missing_in_profile: Vec<String>,
     pub match_evaluated_criteria: Option<i64>,
     pub match_total_criteria: Option<i64>,
+    /// Cargo-alvo que mais combina com o título da vaga.
+    pub match_best_role: Option<String>,
 }
 
 /// Lista JSON de textos gravada no resultado do matching (vazia se ausente).
@@ -397,7 +399,7 @@ pub async fn query_jobs(
     offset: i64,
 ) -> Result<Vec<JobListItem>, sqlx::Error> {
     let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(NULLIF(group_concat(DISTINCT s.name), ''), CASE WHEN mj.job_id IS NOT NULL THEN 'Importada manualmente' END, ''), COALESCE(NULLIF(group_concat(DISTINCT e.original_url), ''), mj.url, ''), m.score, m.coverage, m.classification, COALESCE(m.incomplete, 1), m.eligibility, json_extract(m.result_json, '$.bestDirection'), json_extract(m.result_json, '$.missingInJob'), json_extract(m.result_json, '$.missingInProfile'), json_extract(m.result_json, '$.evaluatedCriteria'), json_extract(m.result_json, '$.totalCriteria')",
+        "SELECT j.public_id, j.title, c.name, j.description_plain, j.location_text, j.seniority, j.workplace, j.employment_type, j.country_code, j.first_seen_at, j.published_at, COALESCE(NULLIF(group_concat(DISTINCT s.name), ''), CASE WHEN mj.job_id IS NOT NULL THEN 'Importada manualmente' END, ''), COALESCE(NULLIF(group_concat(DISTINCT e.original_url), ''), mj.url, ''), m.score, m.coverage, m.classification, COALESCE(m.incomplete, 1), m.eligibility, json_extract(m.result_json, '$.bestDirection'), json_extract(m.result_json, '$.missingInJob'), json_extract(m.result_json, '$.missingInProfile'), json_extract(m.result_json, '$.evaluatedCriteria'), json_extract(m.result_json, '$.totalCriteria'), json_extract(m.result_json, '$.bestRole')",
     );
     builder.push(JOB_FROM).push(
         " LEFT JOIN job_source_entries e ON e.job_id = j.id LEFT JOIN job_sources s ON s.id = e.source_id LEFT JOIN manual_job_entries mj ON mj.job_id = j.id",
@@ -436,6 +438,7 @@ pub async fn query_jobs(
                 match_missing_in_profile: json_strings(row.try_get(20)?),
                 match_evaluated_criteria: row.try_get(21)?,
                 match_total_criteria: row.try_get(22)?,
+                match_best_role: row.try_get(23)?,
             })
         })
         .collect()
