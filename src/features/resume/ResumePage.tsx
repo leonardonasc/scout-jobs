@@ -56,6 +56,7 @@ type Working = {
   missing: string[];
   trimmed: string[];
   aiNotice: string | null;
+  languageNotice: string | null;
 };
 
 function fromDraft(draft: ResumeDraft): Working {
@@ -66,6 +67,7 @@ function fromDraft(draft: ResumeDraft): Working {
     missing: draft.missingRequirements,
     trimmed: draft.trimmed,
     aiNotice: draft.aiNotice,
+    languageNotice: draft.languageNotice,
   };
 }
 
@@ -208,6 +210,7 @@ export function ResumePage({ jobId }: { jobId: string }) {
         missing: [],
         trimmed: [],
         aiNotice: null,
+        languageNotice: null,
       });
       setPages(saved.pages);
       setMessage(null);
@@ -379,6 +382,10 @@ export function ResumePage({ jobId }: { jobId: string }) {
             <option value="pt">Português</option>
             <option value="en">Inglês</option>
           </select>
+          <small>
+            Um idioma só para tudo. Sem a IA local, o currículo sai no idioma em
+            que seu perfil foi escrito.
+          </small>
         </div>
         <Button
           className="secondary-button resume-generate"
@@ -436,6 +443,11 @@ export function ResumePage({ jobId }: { jobId: string }) {
               {working.aiNotice && (
                 <p className="resume-note warning" role="note">
                   {working.aiNotice}
+                </p>
+              )}
+              {working.languageNotice && (
+                <p className="resume-note warning" role="note">
+                  {working.languageNotice}
                 </p>
               )}
               {working.missing.length > 0 && (

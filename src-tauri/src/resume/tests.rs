@@ -293,6 +293,7 @@ mod ai_local {
                     highlights: vec!["Projeto confidencial".into()],
                 },
             ],
+            ..Proposal::default()
         };
         let problems = validate(&invented, &facts).join("\n");
         for expected in [
@@ -844,5 +845,127 @@ mod letters {
         assert_eq!(saved.len(), 2);
         assert_eq!(saved[0].created_at, 6);
         assert_eq!(saved[0].question.as_deref(), Some("Por quê?"));
+    }
+}
+
+mod one_language {
+    use super::{job, profile};
+    use crate::resume::ai::{self, apply, validate, Ollama, Outcome, Proposal};
+    use crate::resume::build::{build, profile_language};
+    use crate::resume::commands::choose_language;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn translated() -> serde_json::Value {
+        serde_json::json!({
+            "title": "Full Stack Developer",
+            "summary": "Developer focused on web products.",
+            "skills": ["Node.js", "React"],
+            "experiences": [{
+                "experienceId": 1,
+                "highlights": ["Organized the deploy process", "Built APIs in Node.js with PostgreSQL"]
+            }],
+            "projects": [{ "projectId": 7, "description": "Personal website" }],
+            "educations": []
+        })
+    }
+
+    #[test]
+    fn without_ai_the_resume_follows_the_profile_language() {
+        assert_eq!(profile_language(&profile()), "pt");
+        let (language, notice) = choose_language("en", "pt", false);
+        assert_eq!(language, "pt");
+        let notice = notice.expect("aviso");
+        assert!(notice.contains("português"), "{notice}");
+        assert!(notice.contains("IA local"), "{notice}");
+        assert_eq!(choose_language("en", "pt", true), ("en", None));
+        assert_eq!(choose_language("pt", "pt", false), ("pt", None));
+
+        // Template em português: rótulos, datas, níveis e nomes de idioma juntos.
+        let doc = build(&profile(), &job(), "pt").document;
+        assert_eq!(doc.language, "pt");
+        assert_eq!(doc.languages, ["Inglês: avançado"]);
+        assert!(doc.experiences[0].period.ends_with("atual"));
+        let english = build(&profile(), &job(), "en").document;
+        assert_eq!(english.languages, ["English: advanced"]);
+    }
+
+    #[test]
+    fn translation_must_cover_every_free_text_field() {
+        let built = build(&profile(), &job(), "en");
+        let facts = ai::facts(&profile(), &job(), &built, "en");
+        assert!(facts.translating());
+        // Tradução parcial (só o resumo) deixaria o currículo misturado.
+        let partial = Proposal {
+            title: "Full Stack Developer".into(),
+            summary: "Developer focused on web products.".into(),
+            ..Proposal::default()
+        };
+        let problems = validate(&partial, &facts).join("\n");
+        assert!(problems.contains("experienceId 1"), "{problems}");
+        assert!(problems.contains("projectId 7"), "{problems}");
+
+        let full: Proposal = serde_json::from_value(translated()).unwrap();
+        assert!(
+            validate(&full, &facts).is_empty(),
+            "{:?}",
+            validate(&full, &facts)
+        );
+        let doc = apply(built, &full).document;
+        assert_eq!(doc.title, "Full Stack Developer");
+        assert_eq!(doc.summary, "Developer focused on web products.");
+        assert_eq!(
+            doc.experiences[0].highlights[0],
+            "Organized the deploy process"
+        );
+        assert_eq!(doc.projects[0].description, "Personal website");
+        assert!(
+            doc.experiences[0].period.ends_with("Present")
+                || doc.experiences[0].period.contains("present"),
+            "{}",
+            doc.experiences[0].period
+        );
+
+        // Tradução não pode trazer fatos novos.
+        let mut invented = full.clone();
+        invented.projects[0].description = "Website with Kubernetes for 3 clients".into();
+        let problems = validate(&invented, &facts).join("\n");
+        assert!(
+            problems.to_lowercase().contains("kubernetes") && problems.contains("número 3"),
+            "{problems}"
+        );
+    }
+
+    #[tokio::test]
+    async fn local_ai_translates_everything_with_a_simulated_model() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "role": "assistant", "content": translated().to_string() },
+                "done": true
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let ollama = Ollama::new(&server.uri()).unwrap();
+        let built = build(&profile(), &job(), "en");
+        let facts = ai::facts(&profile(), &job(), &built, "en");
+        let Outcome::Applied(applied) =
+            ai::tailor(&ollama, "m", &facts, built, "en").await.unwrap()
+        else {
+            panic!("expected applied");
+        };
+        let doc = applied.document;
+        let text = format!(
+            "{} {} {:?} {:?}",
+            doc.title, doc.summary, doc.experiences[0].highlights, doc.projects[0].description
+        );
+        for portuguese in ["Desenvolvedora", "Organizou", "Site pessoal", "Inglês"] {
+            assert!(!text.contains(portuguese), "{portuguese} em {text}");
+        }
+        let requests = server.received_requests().await.unwrap();
+        let sent = String::from_utf8_lossy(&requests[0].body).to_string();
+        assert!(sent.contains("TRADUZA"), "o pedido manda traduzir");
     }
 }

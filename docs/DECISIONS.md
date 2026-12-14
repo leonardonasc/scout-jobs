@@ -246,3 +246,10 @@ Pedido do usuário (14/12/2026): "o app recebe meu currículo e já busca vagas 
 ## Registro — correções após teste no app (14/12/2026)
 - **Compatibilidade mínima vale sempre.** Causa do bug: pela regra da Fase 4, vagas sem nota ou com cobertura abaixo de 50% ("análise incompleta") nunca eram escondidas. Por isso apareciam vagas abaixo de 50% com o corte ligado. A pedido do usuário, a regra mudou: com corte, só aparecem vagas com nota calculada ≥ corte e não inelegíveis. A tela mostra "N vagas ocultas pela compatibilidade mínima (X com análise incompleta ou sem nota)" e um atalho "Mostrar todas". O filtro e a contagem são feitos no SQL (`list_jobs` e `count_hidden_jobs`) e compartilham as mesmas condições.
 - **Ordenar vagas.** `list_jobs` aceita `sort`: compatibilidade maior primeiro (padrão), menor primeiro, mais recentes e empresa (A–Z). Vagas sem nota ficam no fim nas ordens por compatibilidade. O desempate é pela data de descoberta e pelo id. A escolha fica salva neste computador. Só "Mais recentes" agrupa a lista por dia.
+- **Currículo em um idioma só.** Causa da mistura: o idioma escolhido (ou o da vaga) trocava só os rótulos do template, as datas e os níveis. O texto do perfil (cargo, resumo, conquistas, projetos, formação e nomes de idioma) ficava como foi escrito. Com a IA, ela só reescrevia resumo e alguns destaques, e o título precisava ser um dos cargos do perfil, em português. Regra nova:
+  - O currículo tem um único idioma.
+  - Sem IA local, ele sai no idioma do conteúdo do perfil (`profile_language`). Se outro idioma foi pedido, a tela avisa: "o conteúdo do seu perfil está em português; para gerar em inglês é preciso a IA local para traduzir".
+  - Com IA local e idiomas diferentes, a IA precisa traduzir título, resumo, os destaques de todas as experiências, as descrições dos projetos e as linhas de formação. A validação continua sem permitir termos ou números novos e recusa tradução parcial.
+  - Se a tradução falhar, o currículo volta ao idioma do conteúdo, com aviso.
+  - Nomes de idiomas comuns (Inglês/English etc.) seguem o idioma do currículo.
+  - Cartas não mudaram.

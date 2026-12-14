@@ -167,7 +167,19 @@ fn output_schema() -> Value {
                     },
                     "required": ["experienceId", "highlights"]
                 }
-            }
+            },
+            "projects": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "projectId": { "type": "integer" },
+                        "description": { "type": "string" }
+                    },
+                    "required": ["projectId", "description"]
+                }
+            },
+            "educations": { "type": "array", "items": { "type": "string" } }
         },
         "required": ["title", "summary", "skills", "experiences"]
     })
@@ -181,6 +193,17 @@ pub struct Proposal {
     pub summary: String,
     pub skills: Vec<String>,
     pub experiences: Vec<ProposedExperience>,
+    /// Só na tradução: descrição de cada projeto no idioma do currículo.
+    pub projects: Vec<ProposedProject>,
+    /// Só na tradução: as linhas de formação, na mesma ordem.
+    pub educations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProposedProject {
+    pub project_id: i64,
+    pub description: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -200,6 +223,29 @@ pub struct Facts {
     experiences: Vec<(i64, BTreeSet<String>, BTreeSet<String>)>,
     all_terms: BTreeSet<String>,
     all_numbers: BTreeSet<String>,
+    /// Idioma do conteúdo do perfil quando é diferente do currículo: a IA
+    /// precisa traduzir todo texto livre, senão o currículo sairia misturado.
+    translate_from: Option<String>,
+    /// Na tradução: experiências com destaques (todas precisam voltar).
+    required_experiences: Vec<i64>,
+    /// Na tradução: projetos do currículo com termos e números da origem.
+    projects: Vec<(i64, BTreeSet<String>, BTreeSet<String>)>,
+    /// Na tradução: números de cada linha de formação, na ordem.
+    educations: Vec<BTreeSet<String>>,
+}
+
+impl Facts {
+    pub fn translating(&self) -> bool {
+        self.translate_from.is_some()
+    }
+}
+
+fn language_label(language: &str) -> &'static str {
+    if language == "en" {
+        "English"
+    } else {
+        "português do Brasil"
+    }
 }
 
 fn visible(visibility: &str) -> bool {
@@ -319,8 +365,54 @@ pub fn facts(profile: &ProfileDocument, job: &JobContext, built: &Built, languag
     }
     facts.all_terms.extend(facts.skills.iter().cloned());
 
+    let source_language = super::build::profile_language(profile);
+    if source_language != language {
+        facts.translate_from = Some(source_language.to_string());
+        facts.required_experiences = built
+            .document
+            .experiences
+            .iter()
+            .filter(|item| !item.highlights.is_empty())
+            .filter_map(|item| item.experience_id)
+            .filter(|id| facts.experiences.iter().any(|(known, _, _)| known == id))
+            .collect();
+        facts.projects = built
+            .document
+            .projects
+            .iter()
+            .filter_map(|item| {
+                let id = item.project_id?;
+                let source = format!("{} {}", item.description, item.stacks.join(" "));
+                let mut allowed = terms(&source);
+                allowed.extend(item.stacks.iter().map(|stack| canonical(stack)));
+                Some((id, allowed, numbers(&source)))
+            })
+            .collect();
+        facts.educations = built
+            .document
+            .educations
+            .iter()
+            .map(|line| numbers(line))
+            .collect();
+    }
+    let translation = facts.translate_from.as_ref().map(|from| {
+        json!({
+            "from": from,
+            "experiencesToTranslate": built.document.experiences.iter()
+                .filter(|item| item.experience_id.is_some_and(|id| facts.required_experiences.contains(&id)))
+                .map(|item| json!({ "experienceId": item.experience_id, "highlights": item.highlights }))
+                .collect::<Vec<_>>(),
+            "projects": built.document.projects.iter()
+                .filter(|item| item.project_id.is_some())
+                .map(|item| json!({ "projectId": item.project_id, "description": item.description }))
+                .collect::<Vec<_>>(),
+            "educations": built.document.educations,
+        })
+    });
+
     facts.context = json!({
         "language": language,
+        "translate": translation,
         "allowedTitles": titles,
         "summary": summary,
         "skills": skills,
@@ -334,13 +426,17 @@ pub fn facts(profile: &ProfileDocument, job: &JobContext, built: &Built, languag
     facts
 }
 
-fn system_prompt(language: &str) -> String {
-    let idioma = if language == "en" {
-        "English"
-    } else {
-        "português do Brasil"
+fn system_prompt(language: &str, translate_from: Option<&str>) -> String {
+    let idioma = language_label(language);
+    let translation = match translate_from {
+        Some(from) => format!(
+            "\n8. O perfil está em {}. TRADUZA para {idioma} todo texto livre: 'title', 'summary', os destaques de TODAS as experiências em 'translate.experiencesToTranslate' (mesmo experienceId), a descrição de TODOS os projetos em 'translate.projects' (em 'projects', mesmo projectId) e cada linha de 'translate.educations' (em 'educations', mesma ordem e quantidade). Mantenha nomes de empresas, instituições, projetos e tecnologias, e todos os números. Nada pode ficar em {}.",
+            language_label(from),
+            language_label(from)
+        ),
+        None => String::new(),
     };
-    format!(
+    let base = format!(
         "Você adapta um currículo para uma vaga. Regras obrigatórias:\n\
          1. Use SOMENTE fatos do perfil fornecido. Não invente empresas, cargos, datas, números, tecnologias, certificações ou resultados.\n\
          2. Você pode reordenar, resumir e reescrever conquistas com verbos de ação, priorizando o que a vaga pede.\n\
@@ -349,13 +445,18 @@ fn system_prompt(language: &str) -> String {
          5. 'title' deve ser exatamente um dos 'allowedTitles'. 'skills' só pode conter itens de 'skills' ou 'stacks' do perfil.\n\
          6. No máximo {MAX_HIGHLIGHTS} destaques por experiência, frases curtas, sem primeira pessoa.\n\
          7. Escreva em {idioma}. Responda só com o JSON pedido (prompt v{PROMPT_VERSION})."
-    )
+    );
+    base + &translation
 }
 
 /// Confere a proposta contra os fatos; devolve a lista de problemas.
 pub fn validate(proposal: &Proposal, facts: &Facts) -> Vec<String> {
     let mut problems = Vec::new();
-    if !proposal.title.trim().is_empty() && !facts.titles.contains(&fold(proposal.title.trim())) {
+    if facts.translating() {
+        validate_translation(proposal, facts, &mut problems);
+    } else if !proposal.title.trim().is_empty()
+        && !facts.titles.contains(&fold(proposal.title.trim()))
+    {
         problems.push(format!(
             "title \"{}\" não está em allowedTitles",
             proposal.title
@@ -434,6 +535,95 @@ pub fn validate(proposal: &Proposal, facts: &Facts) -> Vec<String> {
     problems
 }
 
+/// Regras extras da tradução: o título pode ser traduzido (sem termos nem
+/// números novos) e tudo que tem texto livre precisa voltar traduzido.
+fn validate_translation(proposal: &Proposal, facts: &Facts, problems: &mut Vec<String>) {
+    let title = proposal.title.trim();
+    if title.is_empty() {
+        problems.push("title precisa ser traduzido".to_string());
+    }
+    for term in terms(title) {
+        if !facts.all_terms.contains(&term) {
+            problems.push(format!("title cita {term}, que não está no perfil"));
+        }
+    }
+    for number in numbers(title) {
+        if !facts.all_numbers.contains(&number) {
+            problems.push(format!(
+                "title cita o número {number}, que não está no perfil"
+            ));
+        }
+    }
+    for id in &facts.required_experiences {
+        let translated = proposal.experiences.iter().any(|item| {
+            item.experience_id == *id && item.highlights.iter().any(|h| !h.trim().is_empty())
+        });
+        if !translated {
+            problems.push(format!("experienceId {id}: destaques não traduzidos"));
+        }
+    }
+    for (id, allowed, source_numbers) in &facts.projects {
+        let Some(project) = proposal
+            .projects
+            .iter()
+            .find(|item| item.project_id == *id && !item.description.trim().is_empty())
+        else {
+            problems.push(format!("projectId {id}: descrição não traduzida"));
+            continue;
+        };
+        if project.description.chars().count() > MAX_HIGHLIGHT_CHARS {
+            problems.push(format!("projectId {id}: descrição longa demais"));
+        }
+        for term in terms(&project.description) {
+            if !allowed.contains(&term) {
+                problems.push(format!(
+                    "projectId {id}: cita {term}, que não aparece nesse projeto"
+                ));
+            }
+        }
+        for number in numbers(&project.description) {
+            if !source_numbers.contains(&number) {
+                problems.push(format!(
+                    "projectId {id}: número {number} não aparece nesse projeto"
+                ));
+            }
+        }
+    }
+    for project in &proposal.projects {
+        if !facts
+            .projects
+            .iter()
+            .any(|(id, _, _)| *id == project.project_id)
+        {
+            problems.push(format!("projectId {} não existe", project.project_id));
+        }
+    }
+    if proposal.educations.len() != facts.educations.len() {
+        problems.push(format!(
+            "educations precisa de {} linhas traduzidas",
+            facts.educations.len()
+        ));
+    } else {
+        for (index, (line, source_numbers)) in proposal
+            .educations
+            .iter()
+            .zip(&facts.educations)
+            .enumerate()
+        {
+            if line.trim().is_empty() || line.chars().count() > MAX_HIGHLIGHT_CHARS {
+                problems.push(format!("educations[{index}] inválida"));
+            }
+            for number in numbers(line) {
+                if !source_numbers.contains(&number) {
+                    problems.push(format!(
+                        "educations[{index}]: número {number} não aparece na origem"
+                    ));
+                }
+            }
+        }
+    }
+}
+
 /// Aplica a proposta validada sobre o currículo do template. Datas, empresas,
 /// cargos e contato continuam vindo do perfil.
 pub fn apply(mut built: Built, proposal: &Proposal) -> Built {
@@ -477,6 +667,25 @@ pub fn apply(mut built: Built, proposal: &Proposal) -> Built {
             }
         }
     }
+    for proposed in &proposal.projects {
+        if let Some(item) = document
+            .projects
+            .iter_mut()
+            .find(|item| item.project_id == Some(proposed.project_id))
+        {
+            let description = proposed.description.trim();
+            if !description.is_empty() {
+                item.description = description.to_string();
+            }
+        }
+    }
+    if !proposal.educations.is_empty() && proposal.educations.len() == document.educations.len() {
+        document.educations = proposal
+            .educations
+            .iter()
+            .map(|line| line.trim().to_string())
+            .collect();
+    }
     built
 }
 
@@ -500,7 +709,7 @@ pub async fn tailor(
     language: &str,
 ) -> Result<Outcome, AiError> {
     let mut messages = vec![
-        json!({ "role": "system", "content": system_prompt(language) }),
+        json!({ "role": "system", "content": system_prompt(language, facts.translate_from.as_deref()) }),
         json!({ "role": "user", "content": facts.context.to_string() }),
     ];
     let mut problems = Vec::new();
@@ -631,7 +840,7 @@ pub async fn write_text(
             "role": "system",
             "content": format!(
                 "{}\n8. Escreva o texto pedido em 'task', em até 250 palavras, em parágrafos separados por linha em branco, sem assinatura nem contato (o app insere). Responda com {{\"text\": ...}}.",
-                system_prompt(language)
+                system_prompt(language, None)
             ),
         }),
         json!({ "role": "user", "content": context.to_string() }),

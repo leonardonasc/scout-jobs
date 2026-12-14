@@ -43,6 +43,8 @@ export type ResumeDraft = {
   pages: string[];
   generator: string;
   aiNotice: string | null;
+  /** O currículo saiu em outro idioma para não misturar (sem IA local). */
+  languageNotice: string | null;
 };
 
 export type ResumePreview = { pageCount: number; pages: string[] };
